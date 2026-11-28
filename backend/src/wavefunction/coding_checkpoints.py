@@ -707,6 +707,8 @@ class Checkpoints:
                     "coding_review_runs",
                     "coding_changes",
                     "coding_attachments",
+                    # Sensor's findings stay with the history they are about.
+                    "sensor_findings",
                 ):
                     db.execute(
                         f"UPDATE {table} SET thread_id = CASE thread_id WHEN ? THEN ? ELSE ? END WHERE thread_id IN (?, ?)",

@@ -291,7 +291,8 @@ class Sensor:
         self.usage: dict[str, dict[str, Any]] = {}
         # Per chat: the review in flight, one more asked for while it ran, and the last error.
         self.reviews: dict[str, asyncio.Task] = {}
-        self.again: dict[str, tuple[str, bool]] = {}
+        # Reviews asked for while one ran, per run in order, so a turn's final review is never lost.
+        self.again: dict[str, dict[str, bool]] = {}
         self.errors: dict[str, str] = {}
         # When each chat's last finished turn was fully reviewed.
         self.reviewed: dict[str, str] = {}
@@ -364,11 +365,8 @@ class Sensor:
             return
         thread_id = owner["id"]
         if (running := self.reviews.get(thread_id)) and not running.done():
-            previous = self.again.get(thread_id)
-            self.again[thread_id] = (
-                run_id,
-                final or bool(previous and previous[0] == run_id and previous[1]),
-            )
+            queued = self.again.setdefault(thread_id, {})
+            queued[run_id] = queued.get(run_id, False) or final
             return
         self.reviews[thread_id] = asyncio.get_running_loop().create_task(self._run(owner, final))
 
@@ -387,8 +385,12 @@ class Sensor:
             if final:
                 self._add_usage(run_id)
                 self.reviewed[thread_id] = now_iso()
-            if (queued := self.again.pop(thread_id, None)) is not None:
-                self.start(queued[0], final=queued[1])
+            if queued := self.again.get(thread_id):
+                next_run = next(iter(queued))
+                next_final = queued.pop(next_run)
+                if not queued:
+                    self.again.pop(thread_id, None)
+                self.start(next_run, final=next_final)
 
     def _add_usage(self, run_id: str) -> None:
         """Sensor's spending joins its run's once the run has ended and its own total is final."""
@@ -440,7 +442,13 @@ class Sensor:
         if not diffs and not commands and not (final and said and run_id in self.event_marks):
             return None
         text = "\n".join(commands)
+        # What the user added while the agent worked changes what the request asks for.
+        steered = [
+            str(event["payload"].get("display_text") or event["payload"].get("text") or "")
+            for event in self.services.repository.list_run_events(run_id, event_types=("steering_requested",))
+        ]
         return {
+            "steered": [text for text in steered if text.strip()],
             "diffs": diffs,
             "commands": text[-COMMANDS_CAP:],
             "said": said,
@@ -474,6 +482,8 @@ class Sensor:
             return
         found = self.evidence(owner, final)
         if found is None:
+            if final:
+                self.record(owner, None, {}, None, "", self.findings(owner["id"]), final)
             return
         run = owner["run"]
         reasoning = (
@@ -484,6 +494,10 @@ class Sensor:
         known = self.findings(owner["id"])
         spec = ModelSpec.model_validate(settings["model"])
         request = str(run["input"].get("display_text") or run["input"].get("text") or "")
+        if found["steered"]:
+            request += "\n\nAdded by the user while the agent worked:\n" + "\n".join(
+                f"- {text}" for text in found["steered"]
+            )
         messages = review_messages(settings, request, final, known, found, reasoning)
         chat = self.services.models.chat_model(spec)
         reply = await chat.ainvoke(messages)
@@ -493,14 +507,16 @@ class Sensor:
             self.change_marks[run["id"]] = changes
         if sequence:
             self.event_marks[run["id"]] = sequence
-        self.record(owner, spec, reply_json(reply), found, reasoning, known)
+        self.record(owner, spec, reply_json(reply), found, reasoning, known, final)
 
-    def record(self, owner, spec, answer, found, reasoning, known) -> None:
+    def record(self, owner, spec, answer, found, reasoning, known, final) -> None:
+        """Keep new findings, resolve the fixed ones, and when a turn ends, reopen those whose
+        requested fix it didn't make."""
         settings = self.settings()
         keys = {f["key"] for f in self._rows(owner["id"]) if f["status"] != "resolved"}
         now = now_iso()
         added = []
-        for item in answer.get("findings") or []:
+        for item in answer.get("findings") or [] if found else []:
             if not isinstance(item, dict) or (row := keep_finding(item, settings, found, reasoning)) is None:
                 continue
             if row["key"] in keys:
@@ -523,6 +539,7 @@ class Sensor:
             for f in known
             if f["status"] in ("open", "fix_requested") and f["id"] in set(answer.get("fixed") or [])
         }
+        unfixed = {f["id"] for f in known if final and f["status"] == "fix_requested"} - fixed
         with self.ws.db() as db:
             for row in added:
                 db.execute(
@@ -533,6 +550,11 @@ class Sensor:
             for finding_id in fixed:
                 db.execute(
                     "UPDATE sensor_findings SET status = 'resolved', updated_at = ? WHERE id = ?",
+                    (now, finding_id),
+                )
+            for finding_id in unfixed:
+                db.execute(
+                    "UPDATE sensor_findings SET status = 'open', updated_at = ? WHERE id = ?",
                     (now, finding_id),
                 )
 

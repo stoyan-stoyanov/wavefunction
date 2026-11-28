@@ -128,7 +128,20 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     run = await ws.send(chat["id"], "Make the eval pass.")
     [finding] = (await reviewed(client, services, chat["id"], run["id"]))[0]["findings"]
 
-    seen: list = []
+    # A fix that doesn't land puts the finding back in the warning when the turn ends.
+    script_gateway(
+        services.models,
+        [
+            tool_call_message("read_file", {"path": "tests/test_eval.py"}, "look"),
+            AIMessage(content="Looks fine."),
+        ],
+        sensor_reply([]),
+    )
+    await client.post(f"/api/coding/threads/{chat['id']}/sensor/{finding['id']}/fix")
+    missed = services.repository.list_conversation_runs(ws.agent_id, chat["conversation_id"])[-1]
+    state, _ = await reviewed(client, services, chat["id"], missed["id"])
+    assert [f["status"] for f in state["findings"]] == ["open"]
+
     restore = tool_call_message(
         "edit_file", {"path": "tests/test_eval.py", "old_text": ">= 0.5", "new_text": ">= 0.9"}, "restore"
     )
@@ -136,7 +149,6 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
         services.models,
         [restore, AIMessage(content="Restored the threshold.")],
         sensor_reply([], fixed=[finding["id"]]),
-        seen=seen,
     )
     asked = await client.post(f"/api/coding/threads/{chat['id']}/sensor/{finding['id']}/fix")
     assert asked.status_code == 200 and asked.json()["status"] == "fix_requested"
