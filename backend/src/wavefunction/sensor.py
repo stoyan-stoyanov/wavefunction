@@ -419,7 +419,9 @@ class Sensor:
                 total += len(diff)
         events = self.services.repository.list_run_events(
             run_id,
-            self.event_marks.get(run_id, 0),
+            # A turn's last message is judged with all of its commands, such as tests a review
+            # during the turn already read, so a claim they support isn't flagged.
+            0 if final else self.event_marks.get(run_id, 0),
             event_types=("tool_started", "tool_completed", "tool_failed", "assistant_message"),
         )
         commands, call_ids, said = [], set(), ""
@@ -513,7 +515,15 @@ class Sensor:
         """Keep new findings, resolve the fixed ones, and when a turn ends, reopen those whose
         requested fix it didn't make."""
         settings = self.settings()
-        keys = {f["key"] for f in self._rows(owner["id"]) if f["status"] != "resolved"}
+        # The chat that owns this history now: a rewind during the review moves it to the archive.
+        with self.ws.db() as db:
+            current = db.execute(
+                "SELECT id FROM coding_threads WHERE conversation_id = ?", (owner["conversation_id"],)
+            ).fetchone()
+        if current is None:
+            return
+        thread_id = current["id"]
+        keys = {f["key"] for f in self._rows(thread_id) if f["status"] != "resolved"}
         now = now_iso()
         added = []
         for item in answer.get("findings") or [] if found else []:
@@ -526,7 +536,7 @@ class Sensor:
                 {
                     **row,
                     "id": uuid4().hex,
-                    "thread_id": owner["id"],
+                    "thread_id": thread_id,
                     "run_id": owner["run"]["id"],
                     "model": f"{spec.provider}::{spec.model}",
                     "status": "open",
@@ -549,12 +559,15 @@ class Sensor:
                 )
             for finding_id in fixed:
                 db.execute(
-                    "UPDATE sensor_findings SET status = 'resolved', updated_at = ? WHERE id = ?",
+                    # Not one the user ignored while the review ran.
+                    "UPDATE sensor_findings SET status = 'resolved', updated_at = ? "
+                    "WHERE id = ? AND status IN ('open', 'fix_requested')",
                     (now, finding_id),
                 )
             for finding_id in unfixed:
                 db.execute(
-                    "UPDATE sensor_findings SET status = 'open', updated_at = ? WHERE id = ?",
+                    "UPDATE sensor_findings SET status = 'open', updated_at = ? "
+                    "WHERE id = ? AND status = 'fix_requested'",
                     (now, finding_id),
                 )
 
