@@ -525,13 +525,18 @@ class Sensor:
         chat = self.services.models.chat_model(spec)
         reply = await chat.ainvoke(messages)
         self.usage[run["id"]] = merge_usage(self.usage.get(run["id"]), message_usage(reply))
+        answer = reply_json(reply)
+        # A reply that isn't the expected JSON is a failed review, not a clean one: the evidence
+        # stays pending and the error shows above the composer.
+        if not isinstance(answer.get("findings"), list):
+            raise ValueError(f"{spec.model} didn't reply with findings in the expected format")
         changes, sequence = found["marks"]
         if changes:
             self.change_marks[run["id"]] = changes
         if sequence:
             self.event_marks[run["id"]] = sequence
         # Only the last batch of a turn's changes decides which requested fixes it didn't make.
-        self.record(owner, spec, reply_json(reply), found, reasoning, known, final and not found["more"])
+        self.record(owner, spec, answer, found, reasoning, known, final and not found["more"])
         return found["more"]
 
     def record(self, owner, spec, answer, found, reasoning, known, final) -> None:
