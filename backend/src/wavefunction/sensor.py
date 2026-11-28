@@ -372,8 +372,9 @@ class Sensor:
 
     async def _run(self, owner: dict[str, Any], final: bool) -> None:
         thread_id, run_id = owner["id"], owner["run"]["id"]
+        more = False
         try:
-            await asyncio.wait_for(self.review(owner, final), REVIEW_TIMEOUT)
+            more = await asyncio.wait_for(self.review(owner, final), REVIEW_TIMEOUT)
             self.errors.pop(thread_id, None)
         except asyncio.CancelledError:
             raise
@@ -382,7 +383,11 @@ class Sensor:
             self.errors[thread_id] = f"Sensor couldn't finish a review: {error}"[:300]
         finally:
             self.reviews.pop(thread_id, None)
-            if final:
+            if more:
+                # Changes past one review's budget come next, before anything else queued.
+                queued = self.again.get(thread_id, {})
+                self.again[thread_id] = {run_id: final or queued.pop(run_id, False), **queued}
+            elif final:
                 self._add_usage(run_id)
                 self.reviewed[thread_id] = now_iso()
             if queued := self.again.get(thread_id):
@@ -405,18 +410,24 @@ class Sensor:
         with self.ws.db() as db:
             rows = db.execute(
                 "SELECT path, before_text, after_text, updated_at FROM coding_changes "
-                "WHERE run_id = ? AND updated_at > ? ORDER BY path",
+                "WHERE run_id = ? AND updated_at > ? ORDER BY updated_at, path",
                 (run_id, self.change_marks.get(run_id, "")),
             ).fetchall()
+        # Oldest changes first, up to the budget; the rest wait for the next review.
         diffs: dict[str, str] = {}
-        total = 0
+        total, taken, more = 0, None, False
         for row in rows:
-            if row["before_text"] is None and row["after_text"] is None:
-                continue
             diff = file_diff(row["path"], row["before_text"], row["after_text"])
-            if diff and total + len(diff) <= DIFF_CAP:
-                diffs[row["path"]] = diff
-                total += len(diff)
+            if row["before_text"] is None and row["after_text"] is None or not diff:
+                taken = row["updated_at"]
+                continue
+            # At least one file per review, so a review always makes progress.
+            if diffs and total + len(diff) > DIFF_CAP:
+                more = True
+                break
+            diffs[row["path"]] = diff
+            total += len(diff)
+            taken = row["updated_at"]
         events = self.services.repository.list_run_events(
             run_id,
             # A turn's last message is judged with all of its commands, such as tests a review
@@ -424,7 +435,7 @@ class Sensor:
             0 if final else self.event_marks.get(run_id, 0),
             event_types=("tool_started", "tool_completed", "tool_failed", "assistant_message"),
         )
-        commands, call_ids, said = [], set(), ""
+        commands, call_ids, said, said_ids = [], set(), "", set()
         for event in events:
             payload = event["payload"]
             if event["event_type"] == "tool_started":
@@ -434,6 +445,7 @@ class Sensor:
                 )
             elif event["event_type"] == "assistant_message":
                 said = str(payload.get("text") or "")
+                said_ids.add(payload.get("message_id"))
             else:
                 status = "failed" if event["event_type"] == "tool_failed" else "result"
                 commands.append(
@@ -455,19 +467,23 @@ class Sensor:
             "commands": text[-COMMANDS_CAP:],
             "said": said,
             "call_ids": call_ids,
-            "marks": (
-                max((row["updated_at"] for row in rows), default=None),
-                events[-1]["sequence"] if events else None,
-            ),
+            "said_ids": said_ids - {None},
+            "more": more,
+            "marks": (taken, events[-1]["sequence"] if events else None),
         }
 
-    async def reasoning(self, conversation_id: str, call_ids: set[str], final: bool) -> str:
+    async def reasoning(self, conversation_id: str, call_ids: set[str], said_ids: set[str]) -> str:
+        """The reasoning of this run's own replies: those that made its tool calls or said its
+        messages, never a later run's in the same conversation."""
         saver = await self.services.runtime.checkpointer()
         found = await saver.aget_tuple({"configurable": {"thread_id": conversation_id}})
         messages = ((found.checkpoint.get("channel_values") or {}).get("messages") or []) if found else []
-        replies = [m for m in messages if isinstance(m, AIMessage)]
-        last = replies[-1] if replies and final else None
-        picked = [m for m in replies if m is last or any(c.get("id") in call_ids for c in m.tool_calls)]
+        picked = [
+            m
+            for m in messages
+            if isinstance(m, AIMessage)
+            and (m.id in said_ids or any(c.get("id") in call_ids for c in m.tool_calls))
+        ]
         text = "\n\n".join(filter(None, map(readable_reasoning, picked)))
         return text[-REASONING_CAP:]
 
@@ -478,18 +494,19 @@ class Sensor:
             ).fetchall()
         return [public(row) for row in rows]
 
-    async def review(self, owner: dict[str, Any], final: bool) -> None:
+    async def review(self, owner: dict[str, Any], final: bool) -> bool:
+        """One review; True when changes past its budget are left for another."""
         settings = self.settings()
         if not settings["enabled"] or not settings["model"]:
-            return
+            return False
         found = self.evidence(owner, final)
         if found is None:
             if final:
                 self.record(owner, None, {}, None, "", self.findings(owner["id"]), final)
-            return
+            return False
         run = owner["run"]
         reasoning = (
-            await self.reasoning(owner["conversation_id"], found["call_ids"], final)
+            await self.reasoning(owner["conversation_id"], found["call_ids"], found["said_ids"])
             if settings["reasoning"]
             else ""
         )
@@ -509,7 +526,9 @@ class Sensor:
             self.change_marks[run["id"]] = changes
         if sequence:
             self.event_marks[run["id"]] = sequence
-        self.record(owner, spec, reply_json(reply), found, reasoning, known, final)
+        # Only the last batch of a turn's changes decides which requested fixes it didn't make.
+        self.record(owner, spec, reply_json(reply), found, reasoning, known, final and not found["more"])
+        return found["more"]
 
     def record(self, owner, spec, answer, found, reasoning, known, final) -> None:
         """Keep new findings, resolve the fixed ones, and when a turn ends, reopen those whose
