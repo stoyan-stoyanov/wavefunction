@@ -75,7 +75,7 @@ async def test_model_analytics_preserve_reported_usage_scope_dates_and_cache_cov
         usage,
         *,
         status="completed",
-        duration=1000,
+        duration: int | None = 1000,
         kind="user",
         started="2026-10-07T09:00:00Z",
         agent=None,
@@ -111,6 +111,9 @@ async def test_model_analytics_preserve_reported_usage_scope_dates_and_cache_cov
     complete = usage(100, 20, 40, 0.01)
     first = record("openrouter", "coder-a", complete, started="2026-10-06T23:30:00-02:00")
     repo.add_run_event(first, "model_call_failed", {"usage": [complete], "usage_status": "recovered"})
+    # Sensor's reviews of a run join its total but count under Sensor's model, not the run's.
+    reviewer = {"provider": "openrouter", "model": "reviewer"}
+    repo.add_run_usage(first, usage(30, 5, 10, 0.002), reviewer)
     # A helper's partial cache report is a reported subtotal, not an exact uncached count.
     record(
         "openrouter",
@@ -192,12 +195,12 @@ async def test_model_analytics_preserve_reported_usage_scope_dates_and_cache_cov
         "active_runs": 1,
         "user_requests": 5,
     }
-    assert totals["input_tokens"] == {"value": 350, "known_runs": 4}
-    assert totals["output_tokens"] == {"value": 60, "known_runs": 4}
-    assert totals["total_tokens"] == {"value": 410, "known_runs": 4}
-    assert totals["cached_input_tokens"] == {"value": 100, "known_runs": 3}
+    assert totals["input_tokens"] == {"value": 380, "known_runs": 4}
+    assert totals["output_tokens"] == {"value": 65, "known_runs": 4}
+    assert totals["total_tokens"] == {"value": 445, "known_runs": 4}
+    assert totals["cached_input_tokens"] == {"value": 110, "known_runs": 3}
     assert totals["uncached_input_tokens"] == {"value": 60, "known_runs": 2}
-    assert totals["cost_usd"] == {"value": 0.01, "known_runs": 2}
+    assert totals["cost_usd"]["value"] == pytest.approx(0.012) and totals["cost_usd"]["known_runs"] == 2
     assert totals["duration_ms"] == {"value": 6500, "known_runs": 4}
     assert totals["average_duration_ms"] == {"value": 1625, "known_runs": 4}
     assert totals["last_active_at"] == "2026-10-07T12:00:00.000Z"
@@ -207,7 +210,10 @@ async def test_model_analytics_preserve_reported_usage_scope_dates_and_cache_cov
         ("vercel", "coder-a"),
         ("openai", "coder-b"),
         (None, None),
+        ("openrouter", "reviewer"),
     }
+    assert models[("openrouter", "reviewer")]["runs"] == 0
+    assert models[("openrouter", "reviewer")]["input_tokens"] == {"value": 30, "known_runs": 0}
     assert models[(None, None)]["total_tokens"] == {"value": None, "known_runs": 0}
     assert models[("vercel", "coder-a")]["cost_usd"] == {"value": 0, "known_runs": 1}
     assert models[("openrouter", "coder-a")]["uncached_input_tokens"] == {"value": 60, "known_runs": 1}
@@ -224,7 +230,7 @@ async def test_model_analytics_preserve_reported_usage_scope_dates_and_cache_cov
     # Statistics are derived from durable records, without rewriting their usage/spec.
     assert repo.package(ws.agent_id).history_file.is_file()
     with repo.package(ws.agent_id).connect() as db:
-        assert (
-            json.loads(db.execute("SELECT usage_json FROM runs WHERE id = ?", (first,)).fetchone()[0])
-            == complete
-        )
+        assert json.loads(db.execute("SELECT usage_json FROM runs WHERE id = ?", (first,)).fetchone()[0]) == {
+            **usage(130, 25, 50, 0.012),
+            "sensor": {**usage(30, 5, 10, 0.002), **reviewer},
+        }

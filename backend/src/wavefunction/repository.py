@@ -668,14 +668,21 @@ class Repository:
                 (started_at, completed_at, run_id),
             )
 
-    def add_run_usage(self, run_id: str, usage: dict[str, Any]) -> None:
-        """Add spending made for a run outside it, such as Sensor's reviews, to its total."""
+    def add_run_usage(self, run_id: str, usage: dict[str, Any], model: dict[str, Any]) -> None:
+        """Add Sensor's spending for a run to its total, and keep that part under "sensor" with
+        Sensor's model, so analytics counts it under that model rather than the run's."""
         from .models import merge_usage
 
         project_id = self._run_owner(run_id)
         with self._lock, self._history(project_id) as connection:
             row = connection.execute("SELECT usage_json FROM runs WHERE id = ?", (run_id,)).fetchone()
-            total = merge_usage(json.loads(row[0] or "{}") if row else {}, usage)
+            current = json.loads(row[0] or "{}") if row else {}
+            total = merge_usage(current, usage)
+            total["sensor"] = {
+                **merge_usage(current.get("sensor"), usage),
+                "provider": model.get("provider"),
+                "model": model.get("model"),
+            }
             connection.execute("UPDATE runs SET usage_json = ? WHERE id = ?", (json.dumps(total), run_id))
 
     def update_run(

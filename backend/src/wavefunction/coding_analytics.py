@@ -41,9 +41,17 @@ def run_analytics(connection: sqlite3.Connection, agent_id: str, now: str) -> di
         "recorded_cache": "$.input_token_details.cache_read",
         "cost_usd": "$.cost",
     }
-    columns = ", ".join(f"{_number('usage', path)} AS {name}" for name, path in usage_columns.items())
+    # A run's total includes what Sensor spent reviewing it, kept under "sensor" with Sensor's own
+    # model too: the run's model is counted without that part, which is counted under Sensor's.
+    sensor = {name: "$.sensor" + path[1:] for name, path in usage_columns.items()}
+    columns = ", ".join(
+        f"{_number('usage', path)} - COALESCE({_number('usage', sensor[name])}, 0) AS {name}"
+        for name, path in usage_columns.items()
+    )
+    sensor_columns = ", ".join(f"{_number('usage', path)} AS {name}" for name, path in sensor.items())
+    # Sensor's rows have no id: they are spending, not runs.
     aggregates = """
-        COUNT(*) AS runs,
+        COUNT(id) AS runs,
         COUNT(CASE WHEN status = 'completed' THEN 1 END) AS completed_runs,
         COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failed_runs,
         COUNT(CASE WHEN status = 'cancelled' THEN 1 END) AS cancelled_runs,
@@ -56,7 +64,7 @@ def run_analytics(connection: sqlite3.Connection, agent_id: str, now: str) -> di
         operation = "AVG" if metric == "average_duration_ms" else "SUM"
         aggregates += (
             f", CASE WHEN COUNT(*) = 0 THEN 0 ELSE {operation}({column}) END AS {metric}"
-            f", COUNT({column}) AS {metric}_known_runs"
+            f", COUNT(CASE WHEN id IS NOT NULL THEN {column} END) AS {metric}_known_runs"
         )
 
     rows = connection.execute(
@@ -77,6 +85,14 @@ def run_analytics(connection: sqlite3.Connection, agent_id: str, now: str) -> di
                     THEN NULLIF(trim(json_extract(spec, '$.model.model')), '') END AS model,
                 {columns}
             FROM source
+            UNION ALL
+            SELECT NULL, NULL, 'sensor', date(started_at), NULL, NULL,
+                CASE WHEN json_type(usage, '$.sensor.provider') = 'text'
+                    THEN NULLIF(trim(json_extract(usage, '$.sensor.provider')), '') END,
+                CASE WHEN json_type(usage, '$.sensor.model') = 'text'
+                    THEN NULLIF(trim(json_extract(usage, '$.sensor.model')), '') END,
+                {sensor_columns}
+            FROM source WHERE json_type(usage, '$.sensor') = 'object'
         ), model_events AS (
             SELECT e.run_id, e.event_type,
                 CASE WHEN json_valid(e.payload_json) THEN e.payload_json ELSE '{{}}' END AS payload

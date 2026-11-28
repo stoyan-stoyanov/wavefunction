@@ -289,7 +289,8 @@ class Sensor:
         self.timers: dict[str, asyncio.TimerHandle] = {}
         self.event_marks: dict[str, int] = {}
         self.change_marks: dict[str, str] = {}
-        self.usage: dict[str, dict[str, Any]] = {}
+        # Per run: what Sensor spent on it so far, and on which model.
+        self.usage: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
         # Per chat: the review in flight, one more asked for while it ran, and the last error.
         self.reviews: dict[str, asyncio.Task] = {}
         # Reviews asked for while one ran, per run in order, so a turn's final review is never lost.
@@ -405,7 +406,7 @@ class Sensor:
         for marks in (self.event_marks, self.change_marks):
             marks.pop(run_id, None)
         if spent := self.usage.pop(run_id, None):
-            self.services.repository.add_run_usage(run_id, spent)
+            self.services.repository.add_run_usage(run_id, *spent)
 
     def evidence(self, owner: dict[str, Any], final: bool) -> dict[str, Any] | None:
         """What changed and ran since the last review of this run, bounded."""
@@ -462,7 +463,7 @@ class Sensor:
         text = "\n".join(commands)
         # What the user added while the agent worked changes what the request asks for.
         steered = [
-            str(event["payload"].get("display_text") or event["payload"].get("text") or "")
+            str(event["payload"].get("text") or event["payload"].get("display_text") or "")
             for event in self.services.repository.list_run_events(run_id, event_types=("steering_requested",))
         ]
         return {
@@ -516,7 +517,8 @@ class Sensor:
         )
         known = self.findings(owner["id"])
         spec = ModelSpec.model_validate(settings["model"])
-        request = str(run["input"].get("display_text") or run["input"].get("text") or "")
+        # What the agent was asked, a project command expanded, rather than the transcript's label.
+        request = str(run["input"].get("text") or run["input"].get("display_text") or "")
         if found["steered"]:
             request += "\n\nAdded by the user while the agent worked:\n" + "\n".join(
                 f"- {text}" for text in found["steered"]
@@ -524,7 +526,8 @@ class Sensor:
         messages = review_messages(settings, request, final, known, found, reasoning)
         chat = self.services.models.chat_model(spec)
         reply = await chat.ainvoke(messages)
-        self.usage[run["id"]] = merge_usage(self.usage.get(run["id"]), message_usage(reply))
+        spent = merge_usage(self.usage.get(run["id"], ({}, {}))[0], message_usage(reply))
+        self.usage[run["id"]] = (spent, {"provider": spec.provider, "model": spec.model})
         answer = reply_json(reply)
         # A reply that isn't the expected JSON is a failed review, not a clean one: the evidence
         # stays pending and the error shows above the composer.

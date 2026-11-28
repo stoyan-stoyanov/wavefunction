@@ -159,10 +159,12 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     restore = tool_call_message(
         "edit_file", {"path": "tests/test_eval.py", "old_text": ">= 0.5", "new_text": ">= 0.9"}, "restore"
     )
+    seen = []
     script_gateway(
         services.models,
         [restore, AIMessage(content="Restored the threshold.")],
         sensor_reply([], fixed=[finding["id"]]),
+        seen=seen,
     )
     asked = await client.post(f"/api/coding/threads/{chat['id']}/sensor/{finding['id']}/fix")
     assert asked.status_code == 200 and asked.json()["status"] == "fix_requested"
@@ -175,4 +177,7 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     )
     state, _ = await reviewed(client, services, chat["id"], fix_run["id"])
     assert [f["status"] for f in state["findings"]] == ["resolved"]
+    # Sensor judged the fix against what the agent was asked, not the transcript's short line.
+    [request] = [call[-1].content for call in seen if "## Request" in str(call[-1].content)]
+    assert "tests/test_eval.py:2" in request
     assert (folder / "tests" / "test_eval.py").read_text() == THRESHOLD
