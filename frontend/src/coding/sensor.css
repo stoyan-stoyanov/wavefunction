@@ -1,0 +1,73 @@
+/* Sensor's warning on top of the composer, and its findings over the transcript. */
+.composer-wrap.sensor-bar-wrap {
+  padding-bottom: 8px;
+}
+.sensor-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid color-mix(in oklab, var(--warning) 45%, transparent);
+  border-radius: var(--radius-xl);
+  background: color-mix(in oklab, var(--warning) 12%, var(--card));
+  color: var(--warning);
+  pointer-events: auto;
+}
+.sensor-bar.high {
+  border-color: color-mix(in oklab, var(--destructive) 45%, transparent);
+  background: color-mix(in oklab, var(--destructive) 10%, var(--card));
+  color: var(--destructive);
+}
+.sensor-pane .sensor-icon {
+  color: var(--warning);
+}
+.sensor-findings {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  padding: 14px 16px 16px;
+}
+.sensor-finding {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+}
+.sensor-finding.settled {
+  opacity: 0.65;
+}
+.sensor-badge {
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--warning) 14%, transparent);
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 500;
+}
+.sensor-badge.high {
+  background: color-mix(in oklab, var(--destructive) 12%, transparent);
+  color: var(--destructive);
+}
+.sensor-evidence {
+  margin-top: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.sensor-evidence-where {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.sensor-evidence pre {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+}

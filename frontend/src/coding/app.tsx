@@ -53,6 +53,8 @@ import { RunChecklist } from "@/components/task-checklist";
 import { RunActivity } from "@/components/trace-event";
 import { groupRunActivity } from "@/lib/run-activity";
 import { DesktopDock } from "./live-screen";
+import { ArchiveBanner } from "./archive-banner";
+import { SensorDock } from "./sensor";
 import { startUpdateChecks } from "@/lib/app-update";
 import { onNotificationOpen, reportVisibleChat } from "@/lib/notifications";
 import { api } from "@/lib/api";
@@ -1100,23 +1102,7 @@ function Chat({
                 <ArrowDown />
               </Button>
             ) : null}
-            {thread.archived ? (
-              <div className="archive-banner">
-                This chat is archived.
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() =>
-                    void useCoding
-                      .getState()
-                      .patch(thread.id, { archived: false })
-                      .catch(() => undefined)
-                  }
-                >
-                  Restore
-                </Button>
-              </div>
-            ) : null}
+            {thread.archived ? <ArchiveBanner threadId={thread.id} /> : null}
             {desktopRun ? (
               <DesktopDock
                 key={`desktop:${thread.id}`}
@@ -1124,6 +1110,7 @@ function Chat({
                 onResume={() => useCoding.getState().load(thread.id)}
               />
             ) : null}
+            <SensorDock key={`sensor:${thread.id}`} threadId={thread.id} />
             <Composer
               key={thread.id}
               thread={detail ?? thread}

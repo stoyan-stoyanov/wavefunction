@@ -11,6 +11,7 @@ import {
   Monitor,
   Settings2,
   Trash2,
+  Radar,
 } from "lucide-react";
 import { toast } from "sonner";
 import { NativeView, NativeSection, ViewHeading } from "@/components/native-view";
@@ -34,6 +35,7 @@ import { ComputerSettings } from "@/views/computer-settings";
 import { GeneralSettings } from "@/views/general-settings";
 import { ModelsSettings } from "@/views/models-settings";
 import { NotificationSettings } from "@/views/notification-settings";
+import { SensorSettings } from "@/views/sensor-settings";
 import { AnalyticsSettings } from "./analytics";
 import { WorktreeCleanupSettings } from "./cleanup-settings";
 
@@ -44,11 +46,20 @@ const SkillsView = lazy(() =>
 );
 
 type SettingsPage =
-  "general" | "notifications" | "models" | "analytics" | "skills" | "access" | "computer" | "about";
+  | "general"
+  | "notifications"
+  | "models"
+  | "sensor"
+  | "analytics"
+  | "skills"
+  | "access"
+  | "computer"
+  | "about";
 const pages = [
   { id: "general", title: "General", icon: Settings2 },
   { id: "notifications", title: "Notifications", icon: Bell },
   { id: "models", title: "Models", icon: Cpu },
+  { id: "sensor", title: "Sensor", icon: Radar },
   { id: "analytics", title: "Analytics", icon: BarChart3 },
   { id: "skills", title: "Skills", icon: BookOpen },
   { id: "access", title: "Access", icon: FolderOpen },
@@ -235,6 +246,27 @@ function AccessSettings() {
   );
 }
 /** Settings › About: whether a newer release is out, what it changes, and installing it. */
+function AboutSettings() {
+  const update = useAppUpdate();
+  return (
+    <NativeView>
+      <ViewHeading title="About" />
+      <NativeSection title="Wavefunction" description={`Version ${update.version ?? __APP_VERSION__}`}>
+        <p className="text-sm leading-7 text-muted-foreground">
+          A local desktop coding agent with independent chats, projects, model providers, skills, connectors,
+          and computer use. Built with Tauri, React, FastAPI, and LangGraph. Your chats and credentials stay
+          in this application's own workspace. Model requests and connected tools reach the services you
+          select.
+        </p>
+        <p className="mt-4 text-xs text-muted-foreground">
+          MIT licensed. The license and third-party notices are included.
+        </p>
+      </NativeSection>
+      <Updates />
+    </NativeView>
+  );
+}
+
 function Updates() {
   const update = useAppUpdate();
   if (!("__TAURI_INTERNALS__" in window) || import.meta.env.DEV) return null;
@@ -323,7 +355,6 @@ export default function CodingSettings({
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [apiKey, setApiKey] = useState("");
   const [saving, setSaving] = useState(false);
-  const update = useAppUpdate();
   const connections = useSettings((s) => s.connections);
   const models = useSettings((s) => s.openRouterModels);
   const loading = useSettings((s) => s.modelOptionsLoading);
@@ -420,6 +451,8 @@ export default function CodingSettings({
                 }}
               />
             </>
+          ) : page === "sensor" ? (
+            <SensorSettings />
           ) : page === "analytics" ? (
             <AnalyticsSettings />
           ) : page === "access" ? (
@@ -438,24 +471,7 @@ export default function CodingSettings({
               <SkillsView />
             </Suspense>
           ) : (
-            <NativeView>
-              <ViewHeading title="About" />
-              <NativeSection
-                title="Wavefunction"
-                description={`Version ${update.version ?? __APP_VERSION__}`}
-              >
-                <p className="text-sm leading-7 text-muted-foreground">
-                  A local desktop coding agent with independent chats, projects, model providers, skills,
-                  connectors, and computer use. Built with Tauri, React, FastAPI, and LangGraph. Your chats
-                  and credentials stay in this application's own workspace. Model requests and connected tools
-                  reach the services you select.
-                </p>
-                <p className="mt-4 text-xs text-muted-foreground">
-                  MIT licensed. The license and third-party notices are included.
-                </p>
-              </NativeSection>
-              <Updates />
-            </NativeView>
+            <AboutSettings />
           )}
         </section>
         {saving ? (
