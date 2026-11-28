@@ -70,6 +70,15 @@ export function SensorDock({ threadId }: { threadId: string }) {
     );
   return (
     <>
+      {state?.error && !open.length ? (
+        // A failing review looks the same as a clean one unless it says so.
+        <div className="composer-wrap sensor-bar-wrap">
+          <div className="sensor-bar" role="status">
+            <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1 text-xs font-medium">{state.error}</span>
+          </div>
+        </div>
+      ) : null}
       {open.length ? (
         <div ref={wrap} className="composer-wrap sensor-bar-wrap">
           <div

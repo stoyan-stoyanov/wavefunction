@@ -91,3 +91,19 @@ it("warns above the composer, and each finding can be ignored, shared or sent to
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByRole("complementary", { name: "Sensor findings" })).toBeNull();
 });
+
+it("says so when Sensor couldn't review, rather than looking like a clean review", async () => {
+  findings = [];
+  vi.mocked(request).mockImplementation(async (path) =>
+    path === "/api/sensor/settings"
+      ? { enabled: true }
+      : {
+          findings: [],
+          reviewing: false,
+          error: "Sensor couldn't review this chat's work. Check its model in Settings › Sensor. (401)",
+        },
+  );
+  render(<SensorDock threadId="chat" />);
+  expect(await screen.findByRole("status")).toHaveTextContent("Check its model in Settings › Sensor");
+  expect(screen.queryByRole("button", { name: "Review Sensor findings" })).toBeNull();
+});

@@ -20,6 +20,7 @@ from uuid import uuid4
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from .coding_context import without_draft
 from .models import merge_usage, message_usage
 from .repository import now_iso
 from .runtime import assistant_text
@@ -380,7 +381,9 @@ class Sensor:
             raise
         except Exception as error:
             logger.warning("Sensor review of run %s failed", run_id, exc_info=True)
-            self.errors[thread_id] = f"Sensor couldn't finish a review: {error}"[:300]
+            self.errors[thread_id] = (
+                f"Sensor couldn't review this chat's work. Check its model in Settings › Sensor. ({str(error)[:200]})"
+            )
         finally:
             self.reviews.pop(thread_id, None)
             if more:
@@ -425,7 +428,8 @@ class Sensor:
             if diffs and total + len(diff) > DIFF_CAP:
                 more = True
                 break
-            diffs[row["path"]] = diff
+            # A path changed by someone else between two edits has a record for each: keep both.
+            diffs[row["path"]] = f"{diffs[row['path']]}\n{diff}" if row["path"] in diffs else diff
             total += len(diff)
             taken = row["updated_at"]
         events = self.services.repository.list_run_events(
@@ -628,7 +632,11 @@ class Sensor:
             f"Sensor flagged: {finding['title']} in `{where}`. {finding['summary']}\n\n"
             f"Evidence:\n```\n{quoted}\n```\n\nFix it, then say what you changed."
         )
-        await self.ws.send(thread_id, text, display_text=f"Fix: {finding['title']}", delivery="steer")
+        draft = without_draft.set(True)
+        try:
+            await self.ws.send(thread_id, text, display_text=f"Fix: {finding['title']}", delivery="steer")
+        finally:
+            without_draft.reset(draft)
         return self.set_status(thread_id, finding_id, "fix_requested")
 
     def state(self, thread_id: str) -> dict[str, Any]:
