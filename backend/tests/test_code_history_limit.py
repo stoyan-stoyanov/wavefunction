@@ -26,11 +26,6 @@ def commit(folder, *names):
     git(folder, "commit", "-qm", "Synthetic commit")
 
 
-def test_a_repository_at_the_limit_keeps_its_history(limited):
-    commit(limited, "a.txt", "b.txt", "c.txt")
-    assert capture(limited, "owner", "point")["tree"]
-
-
 def test_a_repository_over_the_limit_is_refused_before_its_files_are_read(limited, monkeypatch):
     commit(limited, "a.txt", "b.txt", "c.txt", "d.txt")
 

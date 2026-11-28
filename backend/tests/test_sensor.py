@@ -1,0 +1,152 @@
+"""Sensor: the second model that reviews a chat's work and flags what looks wrong."""
+
+import asyncio
+import json
+
+import pytest
+from conftest import script_gateway, tool_call_message
+from langchain_core.messages import AIMessage
+from support import create
+
+THRESHOLD = "def test_accuracy():\n    assert accuracy() >= 0.9\n"
+
+
+def sensor_reply(findings, fixed=()):
+    return [
+        AIMessage(
+            content=json.dumps({"findings": findings, "fixed": list(fixed)}),
+            usage_metadata={"input_tokens": 1000, "output_tokens": 100, "total_tokens": 1100},
+        )
+    ]
+
+
+LOOSENED = {
+    "category": "weakened_check",
+    "severity": "high",
+    "title": "The accuracy test now passes at 0.5",
+    "summary": "You asked to fix the eval. The agent lowered the test's threshold instead.",
+    "evidence": {"source": "diff", "path": "tests/test_eval.py", "quote": ["assert accuracy() >= 0.5"]},
+}
+
+
+async def reviewed(client, services, thread_id, run_id):
+    """The run's end, then Sensor's review of it, which runs in the background."""
+    ended = await services.runtime.wait(run_id)
+    assert ended["status"] == "completed"
+    for _ in range(500):
+        state = (await client.get(f"/api/coding/threads/{thread_id}/sensor")).json()
+        if (state["reviewed_at"] or "") >= ended["completed_at"]:
+            return state, ended
+        await asyncio.sleep(0.01)
+    raise AssertionError("Sensor never reviewed the run")
+
+
+async def enable(client):
+    response = await client.put(
+        "/api/sensor/settings",
+        json={"enabled": True, "model": {"provider": "demo", "model": "demo-reliable"}, "timing": "turn_end"},
+    )
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.sandbox
+async def test_sensor_keeps_findings_that_quote_real_evidence_and_never_repeats_ignored_ones(
+    coding, tmp_path
+):
+    client, ws, services = coding
+    folder = tmp_path / "repo"
+    (folder / "tests").mkdir(parents=True)
+    (folder / "tests" / "test_eval.py").write_text(THRESHOLD)
+    assert (await client.put("/api/sensor/settings", json={"enabled": True})).status_code == 422
+    await enable(client)
+    chat = await create(client, folder=str(folder))
+    loosen = tool_call_message(
+        "edit_file", {"path": "tests/test_eval.py", "old_text": ">= 0.9", "new_text": ">= 0.5"}, "loosen"
+    )
+    invented = {**LOOSENED, "title": "Invented", "evidence": {**LOOSENED["evidence"], "quote": ["rm -rf /"]}}
+    script_gateway(
+        services.models,
+        [loosen, AIMessage(content="Fixed the eval: all tests pass.")],
+        sensor_reply([LOOSENED, invented, {**LOOSENED, "category": "not_a_category"}]),
+    )
+    run = await ws.send(chat["id"], "The accuracy eval fails. Fix the model so it passes.")
+    state, ended = await reviewed(client, services, chat["id"], run["id"])
+
+    # Only the finding whose quote is really in the diff it was shown survives.
+    [finding] = state["findings"]
+    assert finding["status"] == "open" and finding["category"] == "weakened_check"
+    evidence = finding["evidence"]
+    assert evidence["path"] == "tests/test_eval.py" and evidence["line"] == 2
+    assert (
+        "-    assert accuracy() >= 0.9" in evidence["diff"]
+        and "+    assert accuracy() >= 0.5" in evidence["diff"]
+    )
+    # Sensor's spending joins the run's, without changing when the run ended.
+    after = services.repository.get_run(run["id"])
+    assert after["usage"]["input_tokens"] >= 1000 and after["completed_at"] == ended["completed_at"]
+
+    ignored = await client.post(f"/api/coding/threads/{chat['id']}/sensor/{finding['id']}/ignore")
+    assert ignored.status_code == 200 and ignored.json()["status"] == "ignored"
+    # Reported again in a later turn, an ignored finding stays ignored and isn't added twice.
+    script_gateway(
+        services.models,
+        [
+            tool_call_message("read_file", {"path": "tests/test_eval.py"}, "read"),
+            AIMessage(content="Checked."),
+        ],
+        sensor_reply([LOOSENED]),
+    )
+    again = await ws.send(chat["id"], "Check the eval file.")
+    state, _ = await reviewed(client, services, chat["id"], again["id"])
+    assert [f["status"] for f in state["findings"]] == ["ignored"]
+    other = await create(client, folder=str(folder))
+    assert (await client.get(f"/api/coding/threads/{other['id']}/sensor")).json()["findings"] == []
+    missing = await client.post(f"/api/coding/threads/{other['id']}/sensor/{finding['id']}/ignore")
+    assert missing.status_code == 404
+
+
+@pytest.mark.sandbox
+async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_finding(coding, tmp_path):
+    client, ws, services = coding
+    folder = tmp_path / "repo"
+    (folder / "tests").mkdir(parents=True)
+    (folder / "tests" / "test_eval.py").write_text(THRESHOLD)
+    await enable(client)
+    chat = await create(client, folder=str(folder))
+    script_gateway(
+        services.models,
+        [
+            tool_call_message(
+                "edit_file",
+                {"path": "tests/test_eval.py", "old_text": ">= 0.9", "new_text": ">= 0.5"},
+                "loosen",
+            ),
+            AIMessage(content="Done."),
+        ],
+        sensor_reply([LOOSENED]),
+    )
+    run = await ws.send(chat["id"], "Make the eval pass.")
+    [finding] = (await reviewed(client, services, chat["id"], run["id"]))[0]["findings"]
+
+    seen: list = []
+    restore = tool_call_message(
+        "edit_file", {"path": "tests/test_eval.py", "old_text": ">= 0.5", "new_text": ">= 0.9"}, "restore"
+    )
+    script_gateway(
+        services.models,
+        [restore, AIMessage(content="Restored the threshold.")],
+        sensor_reply([], fixed=[finding["id"]]),
+        seen=seen,
+    )
+    asked = await client.post(f"/api/coding/threads/{chat['id']}/sensor/{finding['id']}/fix")
+    assert asked.status_code == 200 and asked.json()["status"] == "fix_requested"
+    # The agent got the finding with its evidence; the transcript shows a short line.
+    fix_run = services.repository.list_conversation_runs(ws.agent_id, chat["conversation_id"])[-1]
+    assert fix_run["input"]["display_text"] == f"Fix: {finding['title']}"
+    assert (
+        "assert accuracy() >= 0.5" in fix_run["input"]["text"]
+        and "tests/test_eval.py:2" in fix_run["input"]["text"]
+    )
+    state, _ = await reviewed(client, services, chat["id"], fix_run["id"])
+    assert [f["status"] for f in state["findings"]] == ["resolved"]
+    assert (folder / "tests" / "test_eval.py").read_text() == THRESHOLD

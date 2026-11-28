@@ -45,3 +45,16 @@ class GrantCreate(BaseModel):
 
     path: str = Field(min_length=1, max_length=4096)
     writable: bool = False
+
+
+class SensorSettingsUpdate(BaseModel):
+    enabled: bool = False
+    model: ModelSpec | None = None
+    categories: list[Literal["bug", "security", "weakened_check", "unsupported_claim", "out_of_scope"]] = (
+        Field(
+            default_factory=lambda: ["bug", "security", "weakened_check", "unsupported_claim", "out_of_scope"]
+        )
+    )
+    extra: str = Field(default="", max_length=2000)
+    reasoning: bool = True
+    timing: Literal["working", "turn_end"] = "working"

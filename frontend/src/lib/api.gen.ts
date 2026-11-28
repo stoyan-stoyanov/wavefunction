@@ -160,6 +160,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sensor/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sensor Settings */
+        get: operations["sensor_settings_api_sensor_settings_get"];
+        /** Update Sensor Settings */
+        put: operations["update_sensor_settings_api_sensor_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/threads/{thread_id}/sensor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sensor State */
+        get: operations["sensor_state_api_coding_threads__thread_id__sensor_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/threads/{thread_id}/sensor/{finding_id}/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ignore Finding */
+        post: operations["ignore_finding_api_coding_threads__thread_id__sensor__finding_id__ignore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/threads/{thread_id}/sensor/{finding_id}/fix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fix Finding */
+        post: operations["fix_finding_api_coding_threads__thread_id__sensor__finding_id__fix_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/activity": {
         parameters: {
             query?: never;
@@ -3924,6 +3993,118 @@ export interface components {
             value: string;
         };
         /**
+         * SensorEvidence
+         * @description What a finding is about: diff hunks of one file, or an excerpt of commands, reasoning or the
+         *     agent's last message.
+         */
+        SensorEvidence: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "diff" | "commands" | "reasoning" | "message";
+            /** Path */
+            path: string | null;
+            /** Line */
+            line: number | null;
+            /** Quote */
+            quote: string[];
+            /** Diff */
+            diff?: string;
+            /** Excerpt */
+            excerpt?: string;
+        };
+        /** SensorFinding */
+        SensorFinding: {
+            /** Id */
+            id: string;
+            /** Thread Id */
+            thread_id: string;
+            /** Run Id */
+            run_id: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope";
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "high" | "medium" | "low";
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string;
+            evidence: components["schemas"]["SensorEvidence"];
+            /** Model */
+            model: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "ignored" | "fix_requested" | "resolved";
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** SensorSettings */
+        SensorSettings: {
+            /** Enabled */
+            enabled: boolean;
+            model: components["schemas"]["ModelChoice"] | null;
+            /** Categories */
+            categories: ("bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope")[];
+            /** Extra */
+            extra: string;
+            /** Reasoning */
+            reasoning: boolean;
+            /**
+             * Timing
+             * @enum {string}
+             */
+            timing: "working" | "turn_end";
+        };
+        /** SensorSettingsUpdate */
+        SensorSettingsUpdate: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            model?: components["schemas"]["ModelSpec"] | null;
+            /** Categories */
+            categories?: ("bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope")[];
+            /**
+             * Extra
+             * @default
+             */
+            extra: string;
+            /**
+             * Reasoning
+             * @default true
+             */
+            reasoning: boolean;
+            /**
+             * Timing
+             * @default working
+             * @enum {string}
+             */
+            timing: "working" | "turn_end";
+        };
+        /** SensorState */
+        SensorState: {
+            /** Findings */
+            findings: components["schemas"]["SensorFinding"][];
+            /** Reviewing */
+            reviewing: boolean;
+            /** Error */
+            error: string | null;
+            /** Reviewed At */
+            reviewed_at: string | null;
+        };
+        /**
          * SetupRow
          * @description A row of a paused task's setup card: a connector, folder, GitHub or computer use.
          */
@@ -4775,6 +4956,173 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThemeStylesheet"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sensor_settings_api_sensor_settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SensorSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_sensor_settings_api_sensor_settings_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SensorSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SensorSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sensor_state_api_coding_threads__thread_id__sensor_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SensorState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ignore_finding_api_coding_threads__thread_id__sensor__finding_id__ignore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SensorFinding"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fix_finding_api_coding_threads__thread_id__sensor__finding_id__fix_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SensorFinding"];
                 };
             };
             /** @description Validation Error */

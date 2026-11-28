@@ -255,7 +255,8 @@ for line in sys.stdin:
 
 
 @pytest.mark.sandbox
-@pytest.mark.parametrize("closure", ["close", "exit", "cancel-close"])
+# A plain close is the last step of cancel-close, which also covers closing again after a cancel.
+@pytest.mark.parametrize("closure", ["exit", "cancel-close"])
 async def test_terminal_enforces_private_storage_and_stops_children_on_close(coding, tmp_path, closure):
     import os
     import shlex
@@ -288,7 +289,7 @@ async def test_terminal_enforces_private_storage_and_stops_children_on_close(cod
         if closure == "exit":
             await session.write("exit\nexit\n")
             await asyncio.wait_for(session.waiter, 3)
-        elif closure == "cancel-close":
+        else:
             from contextlib import suppress
 
             closing = asyncio.create_task(ws.terminals.remove(thread["id"], session.id))
@@ -297,8 +298,6 @@ async def test_terminal_enforces_private_storage_and_stops_children_on_close(cod
             closing.cancel()
             with suppress(asyncio.CancelledError):
                 await closing
-            await ws.terminals.remove(thread["id"], session.id)
-        else:
             await ws.terminals.remove(thread["id"], session.id)
         for _ in range(30):
             try:

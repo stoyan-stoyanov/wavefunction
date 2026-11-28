@@ -501,6 +501,289 @@
         }
       }
     },
+    "/api/sensor/settings": {
+      "get": {
+        "summary": "Sensor Settings",
+        "operationId": "sensor_settings_api_sensor_settings_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SensorSettings"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Update Sensor Settings",
+        "operationId": "update_sensor_settings_api_sensor_settings_put",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SensorSettingsUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SensorSettings"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/coding/threads/{thread_id}/sensor": {
+      "get": {
+        "summary": "Sensor State",
+        "operationId": "sensor_state_api_coding_threads__thread_id__sensor_get",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SensorState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/coding/threads/{thread_id}/sensor/{finding_id}/ignore": {
+      "post": {
+        "summary": "Ignore Finding",
+        "operationId": "ignore_finding_api_coding_threads__thread_id__sensor__finding_id__ignore_post",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread Id"
+            }
+          },
+          {
+            "name": "finding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Finding Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SensorFinding"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/coding/threads/{thread_id}/sensor/{finding_id}/fix": {
+      "post": {
+        "summary": "Fix Finding",
+        "operationId": "fix_finding_api_coding_threads__thread_id__sensor__finding_id__fix_post",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread Id"
+            }
+          },
+          {
+            "name": "finding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Finding Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SensorFinding"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/activity": {
       "get": {
         "summary": "Activity",
@@ -13230,6 +13513,309 @@
           "value"
         ],
         "title": "SecretUpdate"
+      },
+      "SensorEvidence": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "diff",
+              "commands",
+              "reasoning",
+              "message"
+            ],
+            "title": "Source"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "quote": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Quote"
+          },
+          "diff": {
+            "type": "string",
+            "title": "Diff"
+          },
+          "excerpt": {
+            "type": "string",
+            "title": "Excerpt"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "path",
+          "line",
+          "quote"
+        ],
+        "title": "SensorEvidence",
+        "description": "What a finding is about: diff hunks of one file, or an excerpt of commands, reasoning or the\nagent's last message."
+      },
+      "SensorFinding": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "thread_id": {
+            "type": "string",
+            "title": "Thread Id"
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "security",
+              "weakened_check",
+              "unsupported_claim",
+              "out_of_scope"
+            ],
+            "title": "Category"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Severity"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/SensorEvidence"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "ignored",
+              "fix_requested",
+              "resolved"
+            ],
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "thread_id",
+          "run_id",
+          "category",
+          "severity",
+          "title",
+          "summary",
+          "evidence",
+          "model",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SensorFinding"
+      },
+      "SensorSettings": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "categories": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "bug",
+                "security",
+                "weakened_check",
+                "unsupported_claim",
+                "out_of_scope"
+              ]
+            },
+            "type": "array",
+            "title": "Categories"
+          },
+          "extra": {
+            "type": "string",
+            "title": "Extra"
+          },
+          "reasoning": {
+            "type": "boolean",
+            "title": "Reasoning"
+          },
+          "timing": {
+            "type": "string",
+            "enum": [
+              "working",
+              "turn_end"
+            ],
+            "title": "Timing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled",
+          "model",
+          "categories",
+          "extra",
+          "reasoning",
+          "timing"
+        ],
+        "title": "SensorSettings"
+      },
+      "SensorSettingsUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "categories": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "bug",
+                "security",
+                "weakened_check",
+                "unsupported_claim",
+                "out_of_scope"
+              ]
+            },
+            "type": "array",
+            "title": "Categories"
+          },
+          "extra": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Extra",
+            "default": ""
+          },
+          "reasoning": {
+            "type": "boolean",
+            "title": "Reasoning",
+            "default": true
+          },
+          "timing": {
+            "type": "string",
+            "enum": [
+              "working",
+              "turn_end"
+            ],
+            "title": "Timing",
+            "default": "working"
+          }
+        },
+        "type": "object",
+        "title": "SensorSettingsUpdate"
+      },
+      "SensorState": {
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/SensorFinding"
+            },
+            "type": "array",
+            "title": "Findings"
+          },
+          "reviewing": {
+            "type": "boolean",
+            "title": "Reviewing"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "findings",
+          "reviewing",
+          "error",
+          "reviewed_at"
+        ],
+        "title": "SensorState"
       },
       "SetupRow": {
         "properties": {

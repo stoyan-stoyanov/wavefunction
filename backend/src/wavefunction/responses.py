@@ -1039,3 +1039,52 @@ class Themes(TypedDict):
 
 class ThemeStylesheet(TypedDict):
     css: str
+
+
+# Sensor
+
+SensorCategory = Literal["bug", "security", "weakened_check", "unsupported_claim", "out_of_scope"]
+
+
+class SensorSettings(TypedDict):
+    enabled: bool
+    model: ModelChoice | None
+    categories: list[SensorCategory]
+    extra: str
+    reasoning: bool
+    timing: Literal["working", "turn_end"]
+
+
+class SensorEvidence(TypedDict):
+    """What a finding is about: diff hunks of one file, or an excerpt of commands, reasoning or the
+    agent's last message."""
+
+    source: Literal["diff", "commands", "reasoning", "message"]
+    path: str | None
+    line: int | None
+    quote: list[str]
+    diff: NotRequired[str]
+    excerpt: NotRequired[str]
+
+
+class SensorFinding(TypedDict):
+    id: str
+    thread_id: str
+    run_id: str
+    category: SensorCategory
+    severity: Literal["high", "medium", "low"]
+    title: str
+    summary: str
+    evidence: SensorEvidence
+    model: str
+    status: Literal["open", "ignored", "fix_requested", "resolved"]
+    created_at: str
+    updated_at: str
+
+
+class SensorState(TypedDict):
+    findings: list[SensorFinding]
+    reviewing: bool
+    error: str | None
+    # When the chat's last finished turn was fully reviewed, since the app started.
+    reviewed_at: str | None
