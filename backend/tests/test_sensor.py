@@ -8,6 +8,8 @@ from conftest import script_gateway, tool_call_message
 from langchain_core.messages import AIMessage
 from support import create
 
+from wavefunction import sensor
+
 THRESHOLD = "def test_accuracy():\n    assert accuracy() >= 0.9\n"
 
 
@@ -41,24 +43,26 @@ async def reviewed(client, services, thread_id, run_id):
     raise AssertionError("Sensor never reviewed the run")
 
 
-async def enable(client):
+async def enable(client, timing="turn_end"):
     response = await client.put(
         "/api/sensor/settings",
-        json={"enabled": True, "model": {"provider": "demo", "model": "demo-reliable"}, "timing": "turn_end"},
+        json={"enabled": True, "model": {"provider": "demo", "model": "demo-reliable"}, "timing": timing},
     )
     assert response.status_code == 200, response.text
 
 
 @pytest.mark.sandbox
-async def test_sensor_keeps_findings_that_quote_real_evidence_and_never_repeats_ignored_ones(
-    coding, tmp_path
+async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeats_ignored_findings(
+    coding, tmp_path, monkeypatch
 ):
     client, ws, services = coding
     folder = tmp_path / "repo"
     (folder / "tests").mkdir(parents=True)
     (folder / "tests" / "test_eval.py").write_text(THRESHOLD)
     assert (await client.put("/api/sensor/settings", json={"enabled": True})).status_code == 422
-    await enable(client)
+    # The default timing: a review once the agent has made no change for a moment, here 50 ms.
+    monkeypatch.setattr(sensor, "QUIET_SECONDS", 0.05)
+    await enable(client, "working")
     chat = await create(client, folder=str(folder))
     loosen = tool_call_message(
         "edit_file", {"path": "tests/test_eval.py", "old_text": ">= 0.9", "new_text": ">= 0.5"}, "loosen"
@@ -66,15 +70,24 @@ async def test_sensor_keeps_findings_that_quote_real_evidence_and_never_repeats_
     invented = {**LOOSENED, "title": "Invented", "evidence": {**LOOSENED["evidence"], "quote": ["rm -rf /"]}}
     script_gateway(
         services.models,
-        [loosen, AIMessage(content="Fixed the eval: all tests pass.")],
+        [
+            loosen,
+            tool_call_message("run_command", {"command": "sleep 1"}, "wait"),
+            AIMessage(content="Fixed the eval: all tests pass."),
+        ],
         sensor_reply([LOOSENED, invented, {**LOOSENED, "category": "not_a_category"}]),
+        # The turn's last review, and one more if a quiet moment came after the command.
+        sensor_reply([]),
+        sensor_reply([]),
     )
     run = await ws.send(chat["id"], "The accuracy eval fails. Fix the model so it passes.")
     state, ended = await reviewed(client, services, chat["id"], run["id"])
 
-    # Only the finding whose quote is really in the diff it was shown survives.
+    # Only the finding whose quote is really in the diff it was shown survives, found while the
+    # agent was still working.
     [finding] = state["findings"]
     assert finding["status"] == "open" and finding["category"] == "weakened_check"
+    assert finding["created_at"] < ended["completed_at"]
     evidence = finding["evidence"]
     assert evidence["path"] == "tests/test_eval.py" and evidence["line"] == 2
     assert (
@@ -88,6 +101,7 @@ async def test_sensor_keeps_findings_that_quote_real_evidence_and_never_repeats_
     ignored = await client.post(f"/api/coding/threads/{chat['id']}/sensor/{finding['id']}/ignore")
     assert ignored.status_code == 200 and ignored.json()["status"] == "ignored"
     # Reported again in a later turn, an ignored finding stays ignored and isn't added twice.
+    await enable(client)
     script_gateway(
         services.models,
         [
