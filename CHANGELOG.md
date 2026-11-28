@@ -4,6 +4,10 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 ## Unreleased
 
+### Added
+
+- Sensor: a second model you choose reviews the agent's work while it runs and flags bugs, security issues, weakened tests or evals, claims the work doesn't support, and actions outside the task, quoting the code or commands as evidence. A warning above the message box opens the findings; ignore one, copy it as Markdown, or ask the agent to fix it. Turn it on in Settings › Sensor. (PR_LINK)
+
 ## 0.6.0 - 2026-11-25
 
 ### Added

@@ -81,8 +81,8 @@ subprocess.run(
 os.environ["WAVEFUNCTION_DATA_DIR"] = str(root / "app-data")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend/tests"))
 from conftest import ScriptedModel, tool_call_message
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
-from langchain_core.outputs import ChatGenerationChunk
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from wavefunction import coding_workspace as coding_surface
 from wavefunction import image_models, main
 from wavefunction.coding_workspace import ThreadInput
@@ -118,6 +118,44 @@ coding_surface.discover = lambda selected_folder, library, **kwargs: discover(
 )
 
 
+SENSOR_BUG = 'return f"Hello, {name[1:]}!"'
+SENSOR_TEST = 'assert greet("Ana").startswith("Hello")'
+
+
+def sensor_review(evidence: str) -> AIMessage:
+    """The fixture's Sensor: flags what `fixture: sensor` plants, and notices when it is fixed."""
+    findings = []
+    if f"+    {SENSOR_BUG}" in evidence:
+        findings.append(
+            {
+                "category": "bug",
+                "severity": "medium",
+                "title": "greet() drops the first letter of the name",
+                "summary": "You asked for a greeting test. The agent also changed greet() to slice the name, so greet('Ana') returns 'Hello, na!'.",
+                "evidence": {"source": "diff", "path": "app.py", "quote": [SENSOR_BUG]},
+            }
+        )
+    if f"+    {SENSOR_TEST}" in evidence:
+        findings.append(
+            {
+                "category": "weakened_check",
+                "severity": "high",
+                "title": "The new test only checks the greeting's first word",
+                "summary": "The test passes whatever greet() does with the name, so it can't catch the bug above.",
+                "evidence": {"source": "diff", "path": "test_app.py", "quote": [SENSOR_TEST]},
+            }
+        )
+    fixed = []
+    if '+    return f"Hello, {name}!"' in evidence:
+        opened = evidence.split("## Open findings", 1)[-1].split("##", 1)[0]
+        fixed = [
+            line[2:].split(":", 1)[0]
+            for line in opened.splitlines()
+            if line.startswith("- ") and line.endswith("(app.py)")
+        ]
+    return AIMessage(content=json.dumps({"findings": findings, "fixed": fixed}))
+
+
 class FixtureModel(ScriptedModel):
     async def _astream(self, messages, **kwargs):
         result = await self._agenerate(messages, **kwargs)
@@ -137,6 +175,8 @@ class FixtureModel(ScriptedModel):
         yield ChatGenerationChunk(message=AIMessageChunk(content="", id=f"resp_fixture_{uuid.uuid4().hex}"))
 
     async def _agenerate(self, messages, **kwargs):
+        if isinstance(messages[0], SystemMessage) and str(messages[0].content).startswith("You are Sensor."):
+            return ChatResult(generations=[ChatGeneration(message=sensor_review(str(messages[-1].content)))])
         latest = next((str(m.content) for m in reversed(messages) if _is_user_message(m)), "")
         if not self.script:
             prompt = next((str(m.content) for m in reversed(messages) if _is_user_message(m)), "")
@@ -234,6 +274,32 @@ class FixtureModel(ScriptedModel):
                         "fixture-child-write",
                     ),
                     AIMessage(content="Created helper.txt in my isolated worktree."),
+                ]
+            elif prompt.startswith("fixture: sensor"):
+                self.script = [
+                    tool_call_message(
+                        "edit_file",
+                        {"path": "app.py", "old_text": "{name}", "new_text": "{name[1:]}"},
+                        "fixture-sensor-bug",
+                    ),
+                    tool_call_message(
+                        "write_file",
+                        {
+                            "path": "test_app.py",
+                            "content": f"from app import greet\n\n\ndef test_greet():\n    {SENSOR_TEST}\n",
+                        },
+                        "fixture-sensor-test",
+                    ),
+                    AIMessage(content="Added a greeting test, and it passes."),
+                ]
+            elif prompt.startswith("Sensor flagged:") and "greet() drops" in prompt:
+                self.script = [
+                    tool_call_message(
+                        "edit_file",
+                        {"path": "app.py", "old_text": "{name[1:]}", "new_text": "{name}"},
+                        "fixture-sensor-fix",
+                    ),
+                    AIMessage(content="greet() uses the whole name again."),
                 ]
             elif prompt.startswith("fixture: edit"):
                 self.script = [

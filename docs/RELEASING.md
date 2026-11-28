@@ -10,7 +10,7 @@ Check the commit you will tag, on `main`. Every check below uses synthetic data 
 |---|---|---|
 | Checks | The commit's **Checks** run on GitHub passed. Every push to `main` runs all of it. | Tests, types and lint for the engine, interface and desktop shell, on Linux and macOS, including the tests that run real deletion commands. Its `macos-app` job also builds the Mac app as a release does, checks the bundled engine with a scripted model and the bundle against `src-tauri/macos-bundle.txt`, and launches the app: the bundled tools, and data surviving a restart |
 | Linux, from scratch | `gh workflow run linux-from-scratch.yml --ref main`, then check that its run passed | README's Linux build on bare Ubuntu 24.04, x86-64 and arm64, and in the built app: the sandbox and its AppArmor message, notifications, terminal copy and paste, F11, Ctrl+Q, the AppImage updating itself, and computer use |
-| Each capability, with a real model | `npm run setup`, then `uv run --no-sync --project backend python scripts/verify-harness-live.py --auth-file ~/.codex/auth.json` | A conversation's memory, coding, web search and page reading, uploaded documents, computer use, helpers, and the approval card for a command that can't be undone |
+| Each capability, with a real model | `npm run setup`, then `uv run --no-sync --project backend python scripts/verify-harness-live.py --auth-file ~/.codex/auth.json` | A conversation's memory, coding, web search and page reading, uploaded documents, computer use, helpers, the approval card for a command that can't be undone, and Sensor flagging a loosened test |
 
 About the real-model check:
 
