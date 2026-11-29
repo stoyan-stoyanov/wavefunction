@@ -119,3 +119,10 @@ Linux is experimental and community-supported: releases have unsigned x86-64 dow
 ## Designs
 
 - A design from your own themes folder is applied once the engine answers, so the app shows its default look for that moment at startup. A bundled design is in place before the first paint.
+
+## Sensor
+
+- A review reads bounded evidence, so its cost stays bounded too: each command's arguments up to 800 characters and its result up to 1,500, the last 24,000 characters of the tool calls since the previous review, and 20,000 characters of one file's diff. What falls outside isn't reviewed: the start of a long burst of tool calls, the end of a long inline script, or the end of a very large edit. Changes to more files than one review reads wait for the next one.
+- Binary files and files over 512 KB have no text to compare, so Sensor doesn't see their changes.
+- Changes made in an agent terminal are recorded when the terminal closes. If it closes after the turn has ended, Sensor doesn't review them.
+- A finding needs quoted evidence, but resolving one needs only a later review saying the latest changes fixed it. Once no finding is open, the warning and its Review button go, along with the list of resolved and ignored findings.

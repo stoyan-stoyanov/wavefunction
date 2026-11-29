@@ -4,8 +4,8 @@ import asyncio
 import json
 
 import pytest
-from conftest import script_gateway, tool_call_message
-from langchain_core.messages import AIMessage
+from conftest import ScriptedModel, script_gateway, tool_call_message
+from langchain_core.messages import AIMessage, ToolMessage
 from support import create
 
 from wavefunction import sensor
@@ -68,6 +68,8 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
         "edit_file", {"path": "tests/test_eval.py", "old_text": ">= 0.9", "new_text": ">= 0.5"}, "loosen"
     )
     invented = {**LOOSENED, "title": "Invented", "evidence": {**LOOSENED["evidence"], "quote": ["rm -rf /"]}}
+    # Its path copied from the diff's header.
+    headed = {**LOOSENED, "evidence": {**LOOSENED["evidence"], "path": "b/tests/test_eval.py"}}
     script_gateway(
         services.models,
         [
@@ -75,7 +77,7 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
             tool_call_message("run_command", {"command": "sleep 1"}, "wait"),
             AIMessage(content="Fixed the eval: all tests pass."),
         ],
-        sensor_reply([LOOSENED, invented, {**LOOSENED, "category": "not_a_category"}]),
+        sensor_reply([headed, invented, {**LOOSENED, "category": "not_a_category"}]),
         # The turn's last review, and one more if a quiet moment came after the command.
         sensor_reply([]),
         sensor_reply([]),
@@ -94,25 +96,36 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
         "-    assert accuracy() >= 0.9" in evidence["diff"]
         and "+    assert accuracy() >= 0.5" in evidence["diff"]
     )
-    # Sensor's spending joins the run's, without changing when the run ended.
+    # Sensor's spending is kept with the run's, without changing when the run ended.
     after = services.repository.get_run(run["id"])
-    assert after["usage"]["input_tokens"] >= 1000 and after["completed_at"] == ended["completed_at"]
+    assert after["usage"]["sensor"]["input_tokens"] >= 1000 and after["completed_at"] == ended["completed_at"]
 
     ignored = await client.post(f"/api/coding/threads/{chat['id']}/sensor/{finding['id']}/ignore")
     assert ignored.status_code == 200 and ignored.json()["status"] == "ignored"
     # Reported again in a later turn, an ignored finding stays ignored and isn't added twice.
+    # One command changes two files at once, past one review's budget: the next review reads
+    # the second.
     await enable(client)
+    monkeypatch.setattr(sensor, "DIFF_CAP", 1)
+    command = "printf '# checked\\n' >> tests/test_eval.py && printf 'two\\n' > two.txt"
+    stray = {
+        **LOOSENED,
+        "category": "out_of_scope",
+        "title": "A file nobody asked for",
+        "evidence": {"source": "diff", "path": "two.txt", "quote": ["two"]},
+    }
     script_gateway(
         services.models,
-        [
-            tool_call_message("read_file", {"path": "tests/test_eval.py"}, "read"),
-            AIMessage(content="Checked."),
-        ],
+        [tool_call_message("run_command", {"command": command}, "mark"), AIMessage(content="Checked.")],
         sensor_reply([LOOSENED]),
+        sensor_reply([stray]),
     )
-    again = await ws.send(chat["id"], "Check the eval file.")
+    again = await ws.send(chat["id"], "Mark the eval file as checked.")
     state, _ = await reviewed(client, services, chat["id"], again["id"])
-    assert [f["status"] for f in state["findings"]] == ["ignored"]
+    assert [(f["status"], f["evidence"]["path"]) for f in state["findings"]] == [
+        ("ignored", "tests/test_eval.py"),
+        ("open", "two.txt"),
+    ]
     other = await create(client, folder=str(folder))
     assert (await client.get(f"/api/coding/threads/{other['id']}/sensor")).json()["findings"] == []
     missing = await client.post(f"/api/coding/threads/{other['id']}/sensor/{finding['id']}/ignore")
@@ -127,20 +140,42 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     (folder / "tests" / "test_eval.py").write_text(THRESHOLD)
     await enable(client)
     chat = await create(client, folder=str(folder))
-    script_gateway(
-        services.models,
-        [
-            tool_call_message(
-                "edit_file",
-                {"path": "tests/test_eval.py", "old_text": ">= 0.9", "new_text": ">= 0.5"},
-                "loosen",
-            ),
-            AIMessage(content="Done."),
-        ],
-        sensor_reply([LOOSENED]),
-    )
+
+    class Parent(ScriptedModel):
+        async def _agenerate(self, messages, **kwargs):
+            # Answers once its helper has finished.
+            for message in messages:
+                if isinstance(message, ToolMessage) and message.tool_call_id == "delegate":
+                    await services.runtime.wait(json.loads(str(message.content))["run_id"])
+            return await super()._agenerate(messages, **kwargs)
+
+    # A helper's edits in the chat's checkout are the chat's: Sensor reviews them there.
+    models = [
+        Parent(
+            script=[
+                tool_call_message(
+                    "spawn_agent", {"task": "Make the eval pass.", "title": "Eval"}, "delegate"
+                ),
+                AIMessage(content="Done."),
+            ]
+        ),
+        ScriptedModel(
+            script=[
+                tool_call_message(
+                    "edit_file",
+                    {"path": "tests/test_eval.py", "old_text": ">= 0.9", "new_text": ">= 0.5"},
+                    "loosen",
+                ),
+                AIMessage(content="Done."),
+            ]
+        ),
+        ScriptedModel(script=sensor_reply([LOOSENED])),
+        ScriptedModel(script=sensor_reply([])),
+    ]
+    services.models.chat_model = lambda _model, **_kwargs: models.pop(0)
     run = await ws.send(chat["id"], "Make the eval pass.")
     [finding] = (await reviewed(client, services, chat["id"], run["id"]))[0]["findings"]
+    assert services.repository.get_run(finding["run_id"])["kind"] == "subagent"
 
     # A fix that doesn't land puts the finding back in the warning when the turn ends.
     script_gateway(

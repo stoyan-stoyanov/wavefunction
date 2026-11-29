@@ -93,17 +93,25 @@ it("warns above the composer, and each finding can be ignored, shared or sent to
 });
 
 it("says so when Sensor couldn't review, rather than looking like a clean review", async () => {
-  findings = [];
+  const error = "Sensor couldn't review this chat's work. Check its model in Settings › Sensor. (401)";
+  vi.mocked(request).mockImplementation(async (path) =>
+    path === "/api/sensor/settings" ? { enabled: true } : { findings: [], reviewing: false, error },
+  );
+  const { unmount } = render(<SensorDock threadId="chat" />);
+  expect(await screen.findByRole("status")).toHaveTextContent("Check its model in Settings › Sensor");
+  expect(screen.queryByRole("button", { name: "Review Sensor findings" })).toBeNull();
+  unmount();
+
+  // Nor like a review that found nothing new, when earlier findings are still open.
   vi.mocked(request).mockImplementation(async (path) =>
     path === "/api/sensor/settings"
       ? { enabled: true }
-      : {
-          findings: [],
-          reviewing: false,
-          error: "Sensor couldn't review this chat's work. Check its model in Settings › Sensor. (401)",
-        },
+      : { findings: [finding("bug", {})], reviewing: false, error },
   );
   render(<SensorDock threadId="chat" />);
-  expect(await screen.findByRole("status")).toHaveTextContent("Check its model in Settings › Sensor");
-  expect(screen.queryByRole("button", { name: "Review Sensor findings" })).toBeNull();
+  await screen.findByRole("button", { name: "Review Sensor findings" });
+  expect(screen.getAllByRole("status").map((bar) => bar.textContent)).toEqual([
+    expect.stringContaining("Check its model in Settings › Sensor"),
+    expect.stringContaining("Sensor found a potential issue"),
+  ]);
 });

@@ -137,6 +137,8 @@ async def test_model_analytics_preserve_reported_usage_scope_dates_and_cache_cov
     active = record("openai", "coder-b", usage(50, 10), status="running", duration=500)
     repo.add_run_event(active, "summarization_finished", {"usage": usage(50, 10, 0)})
     repo.add_run_event(active, "model_call_failed", {"usage": [None], "usage_status": "unknown"})
+    # A run that reported no price keeps an unknown one when Sensor's priced review joins it.
+    repo.add_run_usage(active, usage(10, 2, 4, 0.001), reviewer)
     malformed = record(None, None, {}, status="failed", duration=-1)
     with repo.package(ws.agent_id).connect() as db:
         db.execute(
@@ -195,12 +197,12 @@ async def test_model_analytics_preserve_reported_usage_scope_dates_and_cache_cov
         "active_runs": 1,
         "user_requests": 5,
     }
-    assert totals["input_tokens"] == {"value": 380, "known_runs": 4}
-    assert totals["output_tokens"] == {"value": 65, "known_runs": 4}
-    assert totals["total_tokens"] == {"value": 445, "known_runs": 4}
-    assert totals["cached_input_tokens"] == {"value": 110, "known_runs": 3}
+    assert totals["input_tokens"] == {"value": 390, "known_runs": 4}
+    assert totals["output_tokens"] == {"value": 67, "known_runs": 4}
+    assert totals["total_tokens"] == {"value": 457, "known_runs": 4}
+    assert totals["cached_input_tokens"] == {"value": 114, "known_runs": 3}
     assert totals["uncached_input_tokens"] == {"value": 60, "known_runs": 2}
-    assert totals["cost_usd"]["value"] == pytest.approx(0.012) and totals["cost_usd"]["known_runs"] == 2
+    assert totals["cost_usd"]["value"] == pytest.approx(0.013) and totals["cost_usd"]["known_runs"] == 2
     assert totals["duration_ms"] == {"value": 6500, "known_runs": 4}
     assert totals["average_duration_ms"] == {"value": 1625, "known_runs": 4}
     assert totals["last_active_at"] == "2026-10-07T12:00:00.000Z"
@@ -213,7 +215,9 @@ async def test_model_analytics_preserve_reported_usage_scope_dates_and_cache_cov
         ("openrouter", "reviewer"),
     }
     assert models[("openrouter", "reviewer")]["runs"] == 0
-    assert models[("openrouter", "reviewer")]["input_tokens"] == {"value": 30, "known_runs": 0}
+    assert models[("openrouter", "reviewer")]["input_tokens"] == {"value": 40, "known_runs": 0}
+    assert models[("openai", "coder-b")]["input_tokens"] == {"value": 50, "known_runs": 1}
+    assert models[("openai", "coder-b")]["cost_usd"] == {"value": None, "known_runs": 0}
     assert models[(None, None)]["total_tokens"] == {"value": None, "known_runs": 0}
     assert models[("vercel", "coder-a")]["cost_usd"] == {"value": 0, "known_runs": 1}
     assert models[("openrouter", "coder-a")]["uncached_input_tokens"] == {"value": 60, "known_runs": 1}

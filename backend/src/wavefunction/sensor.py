@@ -241,6 +241,10 @@ def keep_finding(item, settings, found, reasoning) -> dict[str, Any] | None:
     if category not in settings["categories"] or severity not in SEVERITIES or not title or not quotes:
         return None
     if source == "diff":
+        if isinstance(path, str) and path not in found["diffs"]:
+            # Copied from the diff's headers, a path may carry their a/ or b/.
+            bare = path.removeprefix("./")
+            path = bare[2:] if bare[:2] in ("a/", "b/") and bare[2:] in found["diffs"] else bare
         diff = found["diffs"].get(path) if isinstance(path, str) else None
         if diff is None or not all(_plain(q) in diff_lines(diff) for q in quotes):
             return None
@@ -288,7 +292,9 @@ class Sensor:
         self.waiting_since: dict[str, float] = {}
         self.timers: dict[str, asyncio.TimerHandle] = {}
         self.event_marks: dict[str, int] = {}
-        self.change_marks: dict[str, str] = {}
+        # The last change read: when, which file and which record, since one command changes
+        # many files at the same moment.
+        self.change_marks: dict[str, tuple[str, str, str]] = {}
         # Per run: what Sensor spent on it so far, and on which model.
         self.usage: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
         # Per chat: the review in flight, one more asked for while it ran, and the last error.
@@ -313,6 +319,8 @@ class Sensor:
     def save_settings(self, settings: dict[str, Any]) -> dict[str, Any]:
         self.services.repository.set_setting(SETTING, settings)
         self._settings = None
+        # An error came from the settings before; the next review says whether these work.
+        self.errors.clear()
         return self.settings()
 
     def observe(self, run_id: str, event_type: str) -> None:
@@ -331,14 +339,19 @@ class Sensor:
             run = self.services.repository.get_run(run_id)
         except KeyError:
             return None
-        if run.get("kind") == "subagent" or not run.get("conversation_id"):
+        # A read-only helper changes nothing; its findings would be its parent's to act on.
+        if run["input"].get("local_read_only") or not run.get("conversation_id"):
             return None
         with self.ws.db() as db:
             row = db.execute(
-                "SELECT id, conversation_id, folder FROM coding_threads WHERE conversation_id = ?",
+                "SELECT id, conversation_id, folder, parent_thread_id FROM coding_threads "
+                "WHERE conversation_id = ?",
                 (run["conversation_id"],),
             ).fetchone()
-        return {"run": run, **dict(row)} if row else None
+        if row is None:
+            return None
+        # A helper's work is its chat's: a shared one edits the chat's own checkout.
+        return {"run": run, **dict(row), "id": row["parent_thread_id"] or row["id"]}
 
     def _schedule(self, run_id: str, event_type: str) -> None:
         if event_type in END_EVENTS:
@@ -377,7 +390,6 @@ class Sensor:
         more = False
         try:
             more = await asyncio.wait_for(self.review(owner, final), REVIEW_TIMEOUT)
-            self.errors.pop(thread_id, None)
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -393,7 +405,9 @@ class Sensor:
                 self.again[thread_id] = {run_id: final or queued.pop(run_id, False), **queued}
             elif final:
                 self._add_usage(run_id)
-                self.reviewed[thread_id] = now_iso()
+                # A turn whose review failed, or followed one that did, isn't reviewed.
+                if thread_id not in self.errors:
+                    self.reviewed[thread_id] = now_iso()
             if queued := self.again.get(thread_id):
                 next_run = next(iter(queued))
                 next_final = queued.pop(next_run)
@@ -413,9 +427,9 @@ class Sensor:
         run_id = owner["run"]["id"]
         with self.ws.db() as db:
             rows = db.execute(
-                "SELECT path, before_text, after_text, updated_at FROM coding_changes "
-                "WHERE run_id = ? AND updated_at > ? ORDER BY updated_at, path",
-                (run_id, self.change_marks.get(run_id, "")),
+                "SELECT id, path, before_text, after_text, updated_at FROM coding_changes "
+                "WHERE run_id = ? AND (updated_at, path, id) > (?, ?, ?) ORDER BY updated_at, path, id",
+                (run_id, *self.change_marks.get(run_id, ("", "", ""))),
             ).fetchall()
         # Oldest changes first, up to the budget; the rest wait for the next review.
         diffs: dict[str, str] = {}
@@ -423,7 +437,7 @@ class Sensor:
         for row in rows:
             diff = file_diff(row["path"], row["before_text"], row["after_text"])
             if row["before_text"] is None and row["after_text"] is None or not diff:
-                taken = row["updated_at"]
+                taken = (row["updated_at"], row["path"], row["id"])
                 continue
             # At least one file per review, so a review always makes progress.
             if diffs and total + len(diff) > DIFF_CAP:
@@ -432,7 +446,7 @@ class Sensor:
             # A path changed by someone else between two edits has a record for each: keep both.
             diffs[row["path"]] = f"{diffs[row['path']]}\n{diff}" if row["path"] in diffs else diff
             total += len(diff)
-            taken = row["updated_at"]
+            taken = (row["updated_at"], row["path"], row["id"])
         events = self.services.repository.list_run_events(
             run_id,
             # A turn's last message is judged with all of its commands, such as tests a review
@@ -533,6 +547,7 @@ class Sensor:
         # stays pending and the error shows above the composer.
         if not isinstance(answer.get("findings"), list):
             raise ValueError(f"{spec.model} didn't reply with findings in the expected format")
+        self.errors.pop(owner["id"], None)
         changes, sequence = found["marks"]
         if changes:
             self.change_marks[run["id"]] = changes
@@ -549,11 +564,12 @@ class Sensor:
         # The chat that owns this history now: a rewind during the review moves it to the archive.
         with self.ws.db() as db:
             current = db.execute(
-                "SELECT id FROM coding_threads WHERE conversation_id = ?", (owner["conversation_id"],)
+                "SELECT id, parent_thread_id FROM coding_threads WHERE conversation_id = ?",
+                (owner["conversation_id"],),
             ).fetchone()
         if current is None:
             return
-        thread_id = current["id"]
+        thread_id = current["parent_thread_id"] or current["id"]
         keys = {f["key"] for f in self._rows(thread_id) if f["status"] != "resolved"}
         now = now_iso()
         added = []

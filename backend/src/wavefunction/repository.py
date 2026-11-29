@@ -677,7 +677,17 @@ class Repository:
         with self._lock, self._history(project_id) as connection:
             row = connection.execute("SELECT usage_json FROM runs WHERE id = ?", (run_id,)).fetchone()
             current = json.loads(row[0] or "{}") if row else {}
-            total = merge_usage(current, usage)
+
+            # Only figures the run reported itself: added to one it didn't, such as the price of
+            # a subscription model's run, Sensor's would read as the run model's own.
+            def reported(added: dict[str, Any], own: dict[str, Any]) -> dict[str, Any]:
+                return {
+                    key: reported(value, own[key]) if isinstance(value, dict) else value
+                    for key, value in added.items()
+                    if key in own and isinstance(value, dict) == isinstance(own[key], dict)
+                }
+
+            total = merge_usage(current, reported(usage, current)) if current else {}
             total["sensor"] = {
                 **merge_usage(current.get("sensor"), usage),
                 "provider": model.get("provider"),
