@@ -43,10 +43,7 @@ pub fn show(app: &AppHandle, state: Option<State>) {
         return;
     }
     let drawn = match &state {
-        None => {
-            app.remove_tray_by_id(TRAY);
-            Ok(())
-        }
+        None => remove(app),
         Some(state) if platform::supported() => draw(app, state),
         Some(_) => Ok(()),
     };
@@ -54,6 +51,16 @@ pub fn show(app: &AppHandle, state: Option<State>) {
         Ok(()) => *shown = state,
         Err(error) => eprintln!("[tray] {error}"),
     }
+}
+
+/// Tauri builds and changes the icon on the main thread, but a removed icon is dropped on the
+/// thread that removes it, and AppKit stops the app when a status item goes away off the main
+/// thread. `show` runs on the notifications poll's thread, so the removal moves to the main one.
+fn remove(app: &AppHandle) -> tauri::Result<()> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        handle.remove_tray_by_id(TRAY);
+    })
 }
 
 fn draw(app: &AppHandle, state: &State) -> tauri::Result<()> {
