@@ -27,6 +27,12 @@ Status: built. The engine is `backend/src/wavefunction/sensor.py` and `sensor_ro
 - Shown only while the chat has open findings. Nothing shows while a review runs.
 - A finding the agent fixes by itself, before the user opens it, resolves at the next review and leaves the bar. Not an action outside the task, or a security issue in a command: what already ran isn't undone by a later change, so it stays until the user ignores it.
 
+## Notifications and the menu bar
+
+- A new open finding shows a system notification for its chat, through the task notifications' pipeline (`notifications.py`): "Sensor flagged: <title>" under the chat's title, or "Sensor flagged something." without previews. It follows Settings › Notifications: off with **When a chat finishes**, and silent for the chat on screen. A chat keeps one notification, so it replaces that chat's earlier one.
+- The menu bar icon (`src-tauri/src/tray.rs`) shows an exclamation mark while any chat has open findings, and marks those chats in its menu. A finding the user ignores or asks the agent to fix no longer counts, nor one a review resolves.
+- `record()` and `set_status()` wake the shell's waiting request (`TaskNews.wake()`), so both change at once.
+
 ## The review pane
 
 - Built like `FilePreviewPane` (`frontend/src/coding/file-preview.tsx:147`): a dimmed backdrop over the transcript, closed by its X, Esc or a click on the backdrop.
@@ -120,5 +126,4 @@ Both suites are near their budgets (about 248 of 250 backend cases, 223 of 230 f
 
 - Sensor blocking a command. Blocking stays with the fixed irreversible-command check (`backend/src/wavefunction/irreversible.py`).
 - Per-chat Sensor settings.
-- Notifications for findings.
 - Sharing anywhere but the clipboard.

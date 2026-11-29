@@ -9,6 +9,7 @@ Tauri v2 in Rust, plus one Objective-C file for notifications. Read the root [AG
 | Startup, window, starting and supervising the engine | `src/lib.rs` |
 | Quit and restart, with the active-work check | `src/quit.rs` |
 | Notifications (long poll to the engine): macOS through `notifications.m`, Linux over D-Bus with zbus | `src/notifications.rs`, `src/notifications.m`, `build.rs` |
+| Menu bar and tray icon, drawn from each answer of that poll | `src/tray.rs`, `icons/tray/` |
 | Configuration and bundled resources | `tauri.conf.json` (`tauri.linux.conf.json` replaces the window and bundle targets on Linux), `Cargo.toml` |
 
 ## Checking a change
@@ -25,4 +26,5 @@ Tauri v2 in Rust, plus one Objective-C file for notifications. Read the root [AG
 - Distinguish a successful build from a verified launch.
 - Linux sends every notification over one D-Bus connection kept for the app's life: GNOME removes all of an app's notifications when the connection that sent its first one closes, which rules out notify-rust (a connection per notification). A server replaces only an id it issued, so Linux keeps each chat's last one.
 - Per-platform code (`#[cfg(target_os)]`) goes in a module made for it, like `notifications.rs`; `lib.rs` keeps no more than it has ([macOS and Linux](../docs/ARCHITECTURE.md#macos-and-linux)).
+- Tauri's Linux tray panics, taking the app down, when no AppIndicator library loads, so `tray.rs` checks for one first. Menu text reads `&` as a shortcut mark: a chat title's own is doubled.
 - The Linux main window is `"create": false` in `tauri.linux.conf.json`, and `setup` builds it from that config with `enable_clipboard_access()`: WebKitGTK refuses the page's clipboard reads otherwise, and no config key turns them on. Change its settings in the config.

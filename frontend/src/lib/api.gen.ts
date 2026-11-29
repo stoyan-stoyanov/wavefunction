@@ -1020,11 +1020,32 @@ export interface paths {
         };
         /**
          * Pending Notifications
-         * @description What the desktop shell shows next. It asks again with the cursor this returned, waiting up to
-         *     `wait` seconds for a task to end or pause when there is nothing yet.
+         * @description What the desktop shell shows next. It asks again with the cursor this returned, waiting up
+         *     to `wait` seconds for news when there is nothing yet.
          */
         get: operations["pending_notifications_api_notifications_pending_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notifications/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Report Seen
+         * @description Each chat's last finished task the user has seen, which the interface keeps: the menu bar
+         *     lists the chats whose newer work they haven't.
+         */
+        put: operations["report_seen_api_notifications_seen_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3491,6 +3512,11 @@ export interface components {
             sound: boolean;
             /** Previews */
             previews: boolean;
+            /**
+             * Tray
+             * @default true
+             */
+            tray: boolean;
         };
         /** OllamaConfig */
         OllamaConfig: {
@@ -3566,6 +3592,7 @@ export interface components {
             sound: boolean;
             /** Items */
             items: components["schemas"]["Notice"][];
+            tray: components["schemas"]["Tray"] | null;
         };
         /** Project */
         Project: {
@@ -3991,6 +4018,16 @@ export interface components {
         SecretUpdate: {
             /** Value */
             value: string;
+        };
+        /**
+         * SeenRuns
+         * @description Each chat's last finished task the user has seen, by chat id.
+         */
+        SeenRuns: {
+            /** Runs */
+            runs: {
+                [key: string]: string | null;
+            };
         };
         /**
          * SensorEvidence
@@ -4543,6 +4580,27 @@ export interface components {
             name: string;
             /** Description */
             description: string;
+        };
+        /**
+         * Tray
+         * @description The chats the menu bar icon lists, newest first.
+         */
+        Tray: {
+            /** Running */
+            running: components["schemas"]["TrayChat"][];
+            /** Unchecked */
+            unchecked: components["schemas"]["TrayChat"][];
+            /** Findings */
+            findings: boolean;
+        };
+        /** TrayChat */
+        TrayChat: {
+            /** Thread Id */
+            thread_id: string;
+            /** Title */
+            title: string;
+            /** Findings */
+            findings: boolean;
         };
         /** TreeEntry */
         TreeEntry: {
@@ -6890,6 +6948,39 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PendingNotifications"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_seen_api_notifications_seen_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeenRuns"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

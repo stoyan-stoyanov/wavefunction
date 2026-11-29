@@ -14,6 +14,7 @@ mod notifications;
 mod quit;
 #[cfg(target_os = "macos")]
 mod terminate;
+mod tray;
 mod window_controls;
 
 #[derive(Clone, Serialize)]
