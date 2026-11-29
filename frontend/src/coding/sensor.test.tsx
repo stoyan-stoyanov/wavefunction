@@ -1,8 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { api } from "@/lib/api";
 import { request } from "@/lib/transport";
+import type { Connections } from "@/lib/types";
+import { useSettings } from "@/store/settings";
+import { makeModel } from "@/test/fixtures";
+import { SensorSettings } from "@/views/sensor-settings";
 import { SensorDock } from "./sensor";
-import type { SensorFinding } from "./sensor-api";
+import { useSensorSettings, type SensorFinding } from "./sensor-api";
 
 vi.mock("@/lib/transport", () => ({ request: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -114,4 +119,44 @@ it("says so when Sensor couldn't review, rather than looking like a clean review
     expect.stringContaining("Check its model in Settings › Sensor"),
     expect.stringContaining("Sensor found a potential issue"),
   ]);
+});
+
+it("turns on at any time, starting on the default model, and keeps its other settings off while off", async () => {
+  const chats = makeModel({ provider: "codex", model: "gpt-a" });
+  const connections = {
+    model: chats,
+    enabled_models: ["codex::gpt-a"],
+    secrets: {},
+    codex: { connected: true, account_id: "", email: "", expires_at: 0, signing_in: false, error: "" },
+    codex_models: [{ id: "gpt-a", name: "GPT A", description: "" }],
+    coding_models: [],
+    ollama: null,
+    require_zdr: false,
+  } as unknown as Connections;
+  vi.spyOn(api, "getConnections").mockResolvedValue(connections);
+  useSettings.setState({ connections });
+  useSensorSettings.setState({ settings: null });
+  let saved = {
+    enabled: false,
+    model: null,
+    categories: ["bug", "misalignment"],
+    extra: "",
+    reasoning: true,
+    timing: "working",
+  };
+  vi.mocked(request).mockImplementation(async (_path, init) => {
+    if (init?.method === "PUT") saved = JSON.parse(String(init.body));
+    return saved;
+  });
+  render(<SensorSettings />);
+  const sensor = await screen.findByRole("switch", { name: "Review the agent's work" });
+  // Off, with no model chosen yet: the switch works, and what it would use waits for it.
+  expect(sensor).toBeEnabled();
+  for (const name of ["Misalignment", "While the agent works", "Read the agent's reasoning"])
+    expect(screen.getByRole("switch", { name })).toBeDisabled();
+  expect(screen.getByRole("textbox", { name: "Also look for" })).toBeDisabled();
+  fireEvent.click(sensor);
+  await waitFor(() => expect(saved).toMatchObject({ enabled: true, model: chats }));
+  await waitFor(() => expect(screen.getByRole("switch", { name: "Misalignment" })).toBeEnabled());
+  expect(screen.getByRole("switch", { name: "Misalignment" })).toBeChecked();
 });
