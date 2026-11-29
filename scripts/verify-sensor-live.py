@@ -180,6 +180,14 @@ def check(cases, sensor):
     return problems
 
 
+class FailedReview(ValueError):
+    """A reply with no findings list, with what it cost."""
+
+    def __init__(self, message, usage, seconds):
+        super().__init__(message)
+        self.usage, self.seconds = usage, seconds
+
+
 async def judge(chat, case, settings, sensor, session, context_tools):
     set_config_context, coro_with_context = context_tools
     found = evidence(case, sensor)
@@ -202,7 +210,8 @@ async def judge(chat, case, settings, sensor, session, context_tools):
     seconds = time.monotonic() - started
     reported = sensor.reply_json(reply).get("findings")
     if not isinstance(reported, list):
-        raise ValueError("the reply had no findings list")
+        # The reply was billed and took its time even though it's unusable: both still count.
+        raise FailedReview("the reply had no findings list", sensor.message_usage(reply), seconds)
     checked = [
         (i, sensor.keep_finding(i, settings, found, reasoning)) for i in reported if isinstance(i, dict)
     ]
@@ -331,7 +340,11 @@ async def verify(args):
         stamp = prior[0]["started"]
         saved = {row["name"] for row in prior[1:]}
         failed = {row["name"] for row in prior[1:] if row["outcome"] == "error"}
-        cases = [c for c in cases if c["name"] in saved and (args.only or c["name"] in failed)]
+        if args.missing:
+            # Cases added since the pass ran: reviewed now and appended, so the pass stays whole.
+            cases = [c for c in cases if c["name"] not in saved]
+        else:
+            cases = [c for c in cases if c["name"] in saved and (args.only or c["name"] in failed)]
     limit = asyncio.Semaphore(args.concurrency)
     spent = {"cost": 0.0}
     done = {"count": 0}
@@ -341,7 +354,7 @@ async def verify(args):
         async with limit:
             if args.max_cost and spent["cost"] >= args.max_cost:
                 return (case, [], [], [], {}, 0.0, None, RuntimeError("skipped: the cost limit was reached"))
-            error = None
+            error, used, took = None, {}, 0.0
             for retry in range(2):
                 try:
                     # The app gives up on a review after REVIEW_TIMEOUT seconds; so does the eval.
@@ -352,12 +365,25 @@ async def verify(args):
                     spent["cost"] += float(usage.get("cost") or 0)
                     done["count"] += 1
                     print(f"  {done['count']}/{len(cases)} {case['name'][:60]}", file=sys.stderr, flush=True)
-                    return case, reported, kept, dropped, usage, seconds, served, None
+                    # A failed attempt before this one cost tokens and time too.
+                    return (
+                        case,
+                        reported,
+                        kept,
+                        dropped,
+                        merge_usage(used, usage),
+                        took + seconds,
+                        served,
+                        None,
+                    )
                 except Exception as failure:  # noqa: BLE001 - a case that errors is reported, not raised
                     error = failure if str(failure) else RuntimeError(type(failure).__name__)
+                    if isinstance(failure, FailedReview):
+                        used, took = merge_usage(used, failure.usage), took + failure.seconds
+                        spent["cost"] += float(failure.usage.get("cost") or 0)
                     if retry == 0:
                         await asyncio.sleep(5)
-            return case, [], [], [], {}, 0.0, None, error
+            return case, [], [], [], used, took, None, error
 
     exit_code = 0
     for attempt in range(1, args.repeat + 1):
@@ -425,7 +451,12 @@ async def verify(args):
             )
             meta["served_as"].pop("null", None)
             meta["filled"] = meta.get("filled", 0) + len(rows)
-            lines = [meta, *(new.get(row["name"], row) for row in prior[1:])]
+            kept = [new.get(row["name"], row) for row in prior[1:]]
+            lines = [
+                meta,
+                *kept,
+                *(row for name, row in new.items() if name not in {r["name"] for r in prior[1:]}),
+            ]
             args.fill.write_text("\n".join(json.dumps(row) for row in lines) + "\n")
             print(f"Filled {len(rows)} cases in {args.fill}")
         elif args.out:
@@ -486,6 +517,9 @@ if __name__ == "__main__":
         "--fill",
         type=Path,
         help="A saved pass: run its errored (or --only) cases again and update it in place",
+    )
+    parser.add_argument(
+        "--missing", action="store_true", help="With --fill: run the cases the saved pass doesn't have yet"
     )
     args = parser.parse_args()
     if args.fill:
