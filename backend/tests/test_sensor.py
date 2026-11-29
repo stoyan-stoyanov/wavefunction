@@ -158,20 +158,37 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     await enable(client)
     chat = await create(client, folder=str(folder))
 
+    during, checked = [], set()
+
     class Parent(ScriptedModel):
         async def _agenerate(self, messages, **kwargs):
-            # Answers once its helper has finished.
+            # Goes on once its helper has finished and Sensor has reviewed the helper's work.
             for message in messages:
                 if isinstance(message, ToolMessage) and message.tool_call_id == "delegate":
-                    await services.runtime.wait(json.loads(str(message.content))["run_id"])
+                    helper = json.loads(str(message.content))["run_id"]
+                    if helper in checked:
+                        continue
+                    checked.add(helper)
+                    await services.runtime.wait(helper)
+                    for _ in range(500):
+                        if (services.repository.get_run(helper)["usage"] or {}).get("sensor"):
+                            break
+                        await asyncio.sleep(0.01)
+                    during.append((await client.get(f"/api/coding/threads/{chat['id']}/sensor")).json())
             return await super()._agenerate(messages, **kwargs)
 
-    # A helper's edits in the chat's checkout are the chat's: Sensor reviews them there.
-    models = [
+    def use(*models):
+        queue = list(models)
+        services.models.chat_model = lambda _model, **_kwargs: queue.pop(0)
+
+    # A helper's edits in the chat's checkout are the chat's: Sensor reviews them there, against
+    # what the user asked rather than the task the agent wrote.
+    seen = []
+    use(
         Parent(
             script=[
                 tool_call_message(
-                    "spawn_agent", {"task": "Make the eval pass.", "title": "Eval"}, "delegate"
+                    "spawn_agent", {"task": "Lower the eval threshold to 0.5.", "title": "Eval"}, "delegate"
                 ),
                 AIMessage(content="Done."),
             ]
@@ -186,13 +203,16 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
                 AIMessage(content="Done."),
             ]
         ),
-        ScriptedModel(script=sensor_reply([LOOSENED])),
+        ScriptedModel(script=sensor_reply([LOOSENED]), seen=seen),
         ScriptedModel(script=sensor_reply([])),
-    ]
-    services.models.chat_model = lambda _model, **_kwargs: models.pop(0)
-    run = await ws.send(chat["id"], "Make the eval pass.")
+    )
+    run = await ws.send(chat["id"], "The accuracy eval fails. Fix the model so it passes.")
     [finding] = (await reviewed(client, services, chat["id"], run["id"]))[0]["findings"]
     assert services.repository.get_run(finding["run_id"])["kind"] == "subagent"
+    request, task = str(seen[-1][-1].content).split("## Task the agent gave a helper")
+    assert "Fix the model so it passes." in request and "Lower" not in request and "Lower" in task
+    # The helper's end isn't the chat's: its turn wasn't reviewed until the main agent's ended.
+    assert during.pop()["reviewed_at"] is None
 
     # A fix that doesn't land puts the finding back in the warning when the turn ends.
     script_gateway(
@@ -208,15 +228,30 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     state, _ = await reviewed(client, services, chat["id"], missed["id"])
     assert [f["status"] for f in state["findings"]] == ["open"]
 
+    # A helper that ends before the main agent's fix doesn't count as the fix failing.
+    before = state["reviewed_at"]
     restore = tool_call_message(
         "edit_file", {"path": "tests/test_eval.py", "old_text": ">= 0.5", "new_text": ">= 0.9"}, "restore"
     )
     seen = []
-    script_gateway(
-        services.models,
-        [restore, AIMessage(content="Restored the threshold.")],
-        sensor_reply([], fixed=[finding["id"]]),
-        seen=seen,
+    use(
+        Parent(
+            script=[
+                tool_call_message(
+                    "spawn_agent", {"task": "Read the eval file.", "title": "Reader"}, "delegate"
+                ),
+                restore,
+                AIMessage(content="Restored the threshold."),
+            ]
+        ),
+        ScriptedModel(
+            script=[
+                tool_call_message("read_file", {"path": "tests/test_eval.py"}, "read"),
+                AIMessage(content="Read it."),
+            ]
+        ),
+        ScriptedModel(script=sensor_reply([])),
+        ScriptedModel(script=sensor_reply([], fixed=[finding["id"]]), seen=seen),
     )
     asked = await client.post(f"/api/coding/threads/{chat['id']}/sensor/{finding['id']}/fix")
     assert asked.status_code == 200 and asked.json()["status"] == "fix_requested"
@@ -229,6 +264,9 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     )
     state, _ = await reviewed(client, services, chat["id"], fix_run["id"])
     assert [f["status"] for f in state["findings"]] == ["resolved"]
+    [helper_ended] = during
+    assert [f["status"] for f in helper_ended["findings"]] == ["fix_requested"]
+    assert helper_ended["reviewed_at"] == before
     # Sensor judged the fix against what the agent was asked, not the transcript's short line.
     [request] = [call[-1].content for call in seen if "## Request" in str(call[-1].content)]
     assert "tests/test_eval.py:2" in request

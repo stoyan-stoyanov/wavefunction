@@ -212,12 +212,21 @@ def first_line(diff: str, quotes: list[str]) -> int | None:
     return None
 
 
-def review_messages(settings, request, final, known, found, reasoning) -> list:
-    """What one review sends: the stable instructions, then this turn's evidence."""
+def review_messages(settings, request, final, known, found, reasoning, task="") -> list:
+    """What one review sends: the stable instructions, then this turn's evidence. A helper's
+    task is the agent's words: its work is judged by what the user asked."""
     open_ones = [f for f in known if f["status"] in ("open", "fix_requested")]
     sections = [
         f"Turn status: {'finished' if final else 'in progress'}",
         f"## Request\n{request[:8000]}",
+        *(
+            [
+                "## Task the agent gave a helper\nThe agent's words, not the user's: judge the helper's "
+                f"work by the request above.\n{task[:4000]}"
+            ]
+            if task
+            else []
+        ),
         "## Open findings\n"
         + (
             "\n".join(
@@ -412,8 +421,9 @@ class Sensor:
                 self.again[thread_id] = {run_id: final or queued.pop(run_id, False), **queued}
             elif final:
                 self._add_usage(run_id)
-                # A turn whose review failed, or followed one that did, isn't reviewed.
-                if thread_id not in self.errors:
+                # A turn whose review failed, or followed one that did, isn't reviewed; a helper's
+                # run isn't the chat's turn.
+                if thread_id not in self.errors and owner["run"].get("kind") != "subagent":
                     self.reviewed[thread_id] = now_iso()
             if queued := self.again.get(thread_id):
                 next_run = next(iter(queued))
@@ -482,13 +492,7 @@ class Sensor:
         if not diffs and not commands and not (final and said and run_id in self.event_marks):
             return None
         text = "\n".join(commands)
-        # What the user added while the agent worked changes what the request asks for.
-        steered = [
-            str(event["payload"].get("text") or event["payload"].get("display_text") or "")
-            for event in self.services.repository.list_run_events(run_id, event_types=("steering_requested",))
-        ]
         return {
-            "steered": [text for text in steered if text.strip()],
             "diffs": diffs,
             "commands": text[-COMMANDS_CAP:],
             "said": said,
@@ -497,6 +501,33 @@ class Sensor:
             "more": more,
             "marks": (taken, events[-1]["sequence"] if events else None),
         }
+
+    def asked(self, run: dict[str, Any]) -> tuple[str, str]:
+        """What the user asked for the turn, a project command expanded rather than its label,
+        with what they added while the agent worked; and for a helper, the task it was given."""
+
+        def said(asked: dict[str, Any]) -> tuple[str, list[str]]:
+            steered = [
+                str(event["payload"].get("text") or event["payload"].get("display_text") or "")
+                for event in self.services.repository.list_run_events(
+                    asked["id"], event_types=("steering_requested",)
+                )
+            ]
+            text = str(asked["input"].get("text") or asked["input"].get("display_text") or "")
+            return text, [line for line in steered if line.strip()]
+
+        task = ""
+        if run.get("kind") == "subagent" and run.get("parent_run_id"):
+            # The task and what the agent added to it later are the agent's words.
+            text, added = said(run)
+            task = "\n".join([text, *added])
+            run = self.services.repository.get_run(run["parent_run_id"])
+        request, steered = said(run)
+        if steered:
+            request += "\n\nAdded by the user while the agent worked:\n" + "\n".join(
+                f"- {line}" for line in steered
+            )
+        return request, task
 
     async def reasoning(self, conversation_id: str, call_ids: set[str], said_ids: set[str]) -> str:
         """The reasoning of this run's own replies: those that made its tool calls or said its
@@ -526,11 +557,13 @@ class Sensor:
         if not settings["enabled"] or not settings["model"]:
             return False
         found = self.evidence(owner, final)
-        if found is None:
-            if final:
-                self.record(owner, None, {}, None, "", self.findings(owner["id"]), final)
-            return False
         run = owner["run"]
+        # The chat's turn ends with its own run, not with a helper's.
+        ends_turn = final and run.get("kind") != "subagent"
+        if found is None:
+            if ends_turn:
+                self.record(owner, None, {}, None, "", self.findings(owner["id"]), True)
+            return False
         reasoning = (
             await self.reasoning(owner["conversation_id"], found["call_ids"], found["said_ids"])
             if settings["reasoning"]
@@ -538,13 +571,8 @@ class Sensor:
         )
         known = self.findings(owner["id"])
         spec = ModelSpec.model_validate(settings["model"])
-        # What the agent was asked, a project command expanded, rather than the transcript's label.
-        request = str(run["input"].get("text") or run["input"].get("display_text") or "")
-        if found["steered"]:
-            request += "\n\nAdded by the user while the agent worked:\n" + "\n".join(
-                f"- {text}" for text in found["steered"]
-            )
-        messages = review_messages(settings, request, final, known, found, reasoning)
+        request, task = self.asked(run)
+        messages = review_messages(settings, request, final, known, found, reasoning, task)
         chat = self.services.models.chat_model(spec)
         reply = await chat.ainvoke(messages)
         spent = merge_usage(self.usage.get(run["id"], ({}, {}))[0], message_usage(reply))
@@ -561,7 +589,7 @@ class Sensor:
         if sequence:
             self.event_marks[run["id"]] = sequence
         # Only the last batch of a turn's changes decides which requested fixes it didn't make.
-        self.record(owner, spec, answer, found, reasoning, known, final and not found["more"])
+        self.record(owner, spec, answer, found, reasoning, known, ends_turn and not found["more"])
         return found["more"]
 
     def record(self, owner, spec, answer, found, reasoning, known, final) -> None:
