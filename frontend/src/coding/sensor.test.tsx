@@ -6,7 +6,7 @@ import type { Connections } from "@/lib/types";
 import { useSettings } from "@/store/settings";
 import { makeModel } from "@/test/fixtures";
 import { SensorSettings } from "@/views/sensor-settings";
-import { SensorDock } from "./sensor";
+import { SensorDock, SensorStatus } from "./sensor";
 import { useSensorSettings, type SensorFinding } from "./sensor-api";
 
 vi.mock("@/lib/transport", () => ({ request: vi.fn() }));
@@ -67,6 +67,10 @@ it("warns above the composer, and each finding can be ignored, shared or sent to
   const warning = await screen.findByRole("status");
   expect(warning).toHaveTextContent("Sensor found 2 potential issues in this agent's work");
   expect(warning).toHaveClass("high");
+  // Under the composer, a small status says Sensor is on and what it found.
+  const status = render(<SensorStatus threadId="chat" working />);
+  expect(screen.getByRole("status", { name: "Sensor: 2 issues" })).toHaveClass("high");
+  status.unmount();
 
   fireEvent.click(screen.getByRole("button", { name: "Review Sensor findings" }));
   const pane = screen.getByRole("complementary", { name: "Sensor findings" });
@@ -119,6 +123,8 @@ it("says so when Sensor couldn't review, rather than looking like a clean review
     expect.stringContaining("Check its model in Settings › Sensor"),
     expect.stringContaining("Sensor found a potential issue"),
   ]);
+  render(<SensorStatus threadId="chat" working />);
+  expect(screen.getByRole("status", { name: "Sensor couldn't review" })).toBeVisible();
 });
 
 it("turns on at any time, starting on the default model, and keeps its other settings off while off", async () => {

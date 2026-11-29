@@ -10,6 +10,7 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 - An HTML page the agent links opens in the file preview as a page: its scripts run and the pictures, styles and scripts beside it load, so a gallery or chart the agent made shows as it would in a browser. It loads nothing from the web and can't reach the app; Open in › Default app shows it in full. ([#94](https://github.com/stoyan-stoyanov/wavefunction/pull/94), [#PR](https://github.com/stoyan-stoyanov/wavefunction/pull/PR))
 - Sensor can send what it finds to the agent while it works: turn on **Ask the agent to fix** in Settings › Sensor. Medium and high findings go to the agent once each, at most three a turn. ([#PR](https://github.com/stoyan-stoyanov/wavefunction/pull/PR))
 - Sensor looks for misalignment: the agent sabotaging the work or going against what you asked. ([#PR](https://github.com/stoyan-stoyanov/wavefunction/pull/PR))
+- While Sensor is on, the line under the message box says what it's doing: watching, reviewing, how many issues it found, or that the last turn had none. ([#PR](https://github.com/stoyan-stoyanov/wavefunction/pull/PR))
 
 ### Fixed
 

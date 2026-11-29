@@ -26,6 +26,7 @@ import { ModelMenu } from "@/components/model-menu";
 import { useModelOptions } from "@/components/model-picker";
 import { modelKey } from "@/lib/models";
 import { codingApi, isActive, type CodingThread, type GitBranches } from "./api";
+import { SensorStatus } from "./sensor";
 import { ContextIndicator } from "./context-usage";
 import { latestPause } from "./run-transcript";
 import { useCoding } from "./store";
@@ -624,6 +625,7 @@ function ComposerBody({
             </div>
           ) : null}
         </div>
+        <SensorStatus threadId={thread.id} working={Boolean(busy)} />
         {helper ? (
           <span>
             Ask the{" "}

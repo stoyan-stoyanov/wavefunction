@@ -1,7 +1,8 @@
-import { Copy, TriangleAlert, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, Copy, LoaderCircle, ShieldCheck, TriangleAlert, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
+import { create } from "zustand";
 import { Button } from "@/components/ui/button";
 import { DiffView } from "./diff";
 import {
@@ -23,17 +24,28 @@ const SOURCES = {
 } as const;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+// Each chat's latest Sensor state, read by its warning and by the status under its composer.
+const useSensorStates = create<Record<string, SensorState | null>>(() => ({}));
+type Next = SensorState | null | ((current: SensorState | null) => SensorState | null);
+
 /** A chat's Sensor findings, kept current while Sensor is on and this window is in front. */
 function useSensorState(threadId: string) {
   const enabled = useSensorSettings((state) => state.settings?.enabled ?? false);
-  const [state, setState] = useState<SensorState | null>(null);
+  const state = useSensorStates((states) => states[threadId] ?? null);
+  const setState = useCallback(
+    (next: Next) =>
+      useSensorStates.setState((states) => ({
+        [threadId]: typeof next === "function" ? next(states[threadId] ?? null) : next,
+      })),
+    [threadId],
+  );
   const refresh = useCallback(
     () =>
       sensorApi
         .state(threadId)
         .then(setState)
         .catch(() => undefined),
-    [threadId],
+    [threadId, setState],
   );
   useEffect(() => {
     void useSensorSettings
@@ -51,6 +63,36 @@ function useSensorState(threadId: string) {
   }, [enabled, refresh]);
   // Mounted per chat, so a response is always this chat's; turned off, Sensor shows nothing.
   return { state: enabled ? state : null, setState, refresh };
+}
+
+/** Whether Sensor is on, and what it's doing, in the line under the composer: watching while the
+ * agent works, reviewing, how many findings are open, or that the last turn had none. */
+export function SensorStatus({ threadId, working }: { threadId: string; working: boolean }) {
+  const enabled = useSensorSettings((state) => state.settings?.enabled ?? false);
+  const state = useSensorStates((states) => states[threadId] ?? null);
+  if (!enabled) return null;
+  const open = state?.findings.filter((finding) => finding.status === "open") ?? [];
+  const [icon, text, tone]: [ReactNode, string, string] = state?.error
+    ? [<TriangleAlert key="error" />, "Sensor couldn't review", "high"]
+    : open.length
+      ? [
+          <TriangleAlert key="open" />,
+          open.length === 1 ? "Sensor: 1 issue" : `Sensor: ${open.length} issues`,
+          open.some((finding) => HIGH_RISK.has(finding.category)) ? "high" : "warn",
+        ]
+      : state?.reviewing
+        ? [<LoaderCircle key="reviewing" className="animate-spin" />, "Sensor reviewing", ""]
+        : working
+          ? [<span key="watching" className="sensor-status-pulse" />, "Sensor watching", ""]
+          : state?.reviewed_at
+            ? [<Check key="clean" />, "Sensor: no issues", "ok"]
+            : [<ShieldCheck key="on" />, "Sensor on", ""];
+  return (
+    <span className={`sensor-status ${tone}`} role="status" aria-label={text}>
+      {icon}
+      {text}
+    </span>
+  );
 }
 
 /**

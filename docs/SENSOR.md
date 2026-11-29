@@ -24,7 +24,7 @@ Status: built. The engine is `backend/src/wavefunction/sensor.py` and `sensor_ro
 - Lives in `Chat`'s `.composer-dock` (`frontend/src/coding/app.tsx:1084`), built like `DesktopDock` (`frontend/src/coding/live-screen.tsx:113`): the composer's width, in the dock's stack above the composer.
 - Text: a warning icon, "Sensor found 2 potential issues in this agent's work", and a **Review** button. One issue: "Sensor found a potential issue in this agent's work".
 - Amber when the open findings are bugs or unsupported claims; red when any is a security issue, a weakened test or eval, an action outside the task, or misalignment.
-- Shown only while the chat has open findings. Nothing shows while a review runs.
+- Shown only while the chat has open findings. While Sensor is on, the line under the composer always shows its state: watching while the agent works, reviewing, the number of open issues, a failed review, or no issues after a reviewed turn.
 - A finding the agent fixes by itself, before the user opens it, resolves at the next review and leaves the bar. Not an action outside the task, or a security issue in a command: what already ran isn't undone by a later change, so it stays until the user ignores it.
 
 ## The review pane
