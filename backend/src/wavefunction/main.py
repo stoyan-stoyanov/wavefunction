@@ -253,6 +253,7 @@ async def lifespan(_: FastAPI):
         await services.catalog_connections.close()
         await services.computer.shutdown()
         await services.coding_workspace.terminals.shutdown()
+        await services.sensor.close()
         await services.runtime.aclose()
 
 

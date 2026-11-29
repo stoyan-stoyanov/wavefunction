@@ -376,6 +376,8 @@ class Sensor:
         self.errors: dict[str, str] = {}
         # When each chat's last finished turn was fully reviewed.
         self.reviewed: dict[str, str] = {}
+        # Set while the engine stops: no review starts after it.
+        self.closed = False
         with self.ws.db() as db:
             db.executescript(TABLE)
 
@@ -448,6 +450,8 @@ class Sensor:
         self.start(run_id, final=False)
 
     def start(self, run_id: str, *, final: bool) -> None:
+        if self.closed:
+            return
         owner = self._thread_for(run_id)
         if owner is None:
             return
@@ -488,6 +492,18 @@ class Sensor:
                 if not queued:
                     self.again.pop(thread_id, None)
                 self.start(next_run, final=next_final)
+
+    async def close(self) -> None:
+        """The engine is stopping: start no more reviews, and stop the running ones, before the
+        conversations they read are closed. Runs cancelled by the shutdown would start more."""
+        self.closed = True
+        for timer in self.timers.values():
+            timer.cancel()
+        self.timers.clear()
+        running = [task for task in self.reviews.values() if not task.done()]
+        for task in running:
+            task.cancel()
+        await asyncio.gather(*running, return_exceptions=True)
 
     def _add_usage(self, run_id: str) -> None:
         """Sensor's spending joins its run's once the run has ended and its own total is final."""
