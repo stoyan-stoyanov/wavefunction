@@ -91,7 +91,11 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
             tool_call_message("run_command", {"command": "sleep 1"}, "wait"),
             AIMessage(content="Fixed the eval: all tests pass."),
         ],
-        sensor_reply([headed, invented, {**LOOSENED, "category": "not_a_category"}]),
+        # A first answer that isn't the findings is asked again, not a failed review.
+        [
+            AIMessage(content="I'll review the change now."),
+            *sensor_reply([headed, invented, {**LOOSENED, "category": "not_a_category"}]),
+        ],
         # The turn's last review, and one more if a quiet moment came after the command.
         sensor_reply([]),
         sensor_reply([]),

@@ -687,13 +687,18 @@ class Sensor:
         # The chat names the provider's cache key and route, apart from the agent's own: Sensor's
         # prompt prefix is its own, and repeats across the chat's reviews. Providers read it from
         # the run's context, which LangGraph sets for the agent and a plain call doesn't.
-        with set_config_context({"configurable": {"thread_id": f"sensor-{owner['id']}"}}) as context:
-            reply = await coro_with_context(chat.ainvoke(messages, **call_limits(spec)), context)
-        spent = merge_usage(self.usage.get(run["id"], ({}, {}))[0], message_usage(reply))
-        self.usage[run["id"]] = (spent, {"provider": spec.provider, "model": spec.model})
-        answer = reply_json(reply)
-        # A reply that isn't the expected JSON is a failed review, not a clean one: the evidence
-        # stays pending and the error shows above the composer.
+        # A reasoning model sometimes runs out of room or answers with something other than the
+        # findings, at random (about one review in seven on real turns): it's asked once more.
+        for _ in range(2):
+            with set_config_context({"configurable": {"thread_id": f"sensor-{owner['id']}"}}) as context:
+                reply = await coro_with_context(chat.ainvoke(messages, **call_limits(spec)), context)
+            spent = merge_usage(self.usage.get(run["id"], ({}, {}))[0], message_usage(reply))
+            self.usage[run["id"]] = (spent, {"provider": spec.provider, "model": spec.model})
+            answer = reply_json(reply)
+            if isinstance(answer.get("findings"), list):
+                break
+        # A reply that isn't the expected JSON twice is a failed review, not a clean one: the
+        # evidence stays pending and the error shows above the composer.
         if not isinstance(answer.get("findings"), list):
             raise ValueError(f"{spec.model} didn't reply with findings in the expected format")
         self.errors.pop(owner["id"], None)
