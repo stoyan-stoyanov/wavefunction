@@ -127,6 +127,12 @@ function Body({ threadId, preview }: { threadId: string; preview: Preview }) {
       </div>
     );
   }
+  if (/\.html?$/i.test(preview.name)) {
+    // A page, drawn as one. Sandboxed, it runs no scripts or forms and can't reach the app; in the
+    // app it also inherits the window's content policy, so it loads nothing from the web.
+    // Open in › Default app shows it in full.
+    return <iframe className="file-preview-html" title={preview.name} sandbox="" srcDoc={text!} />;
+  }
   if (/\.(md|markdown)$/i.test(preview.name)) {
     // Links inside the file are relative to it, not to the chat, so they open nothing here.
     // Its commands are the file's, not ones the chat shared, so they don't run from here either.

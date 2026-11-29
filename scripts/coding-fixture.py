@@ -379,10 +379,20 @@ class FixtureModel(ScriptedModel):
                 (out / "totals.csv").write_text(
                     'region,quarter,total\nNorth,Q1,1200\nSouth,Q1,"1,050"\nEast,Q2,980\n'
                 )
+                # A page with its own styles, and a script that must not run in the preview.
+                (out / "dashboard.html").write_text(
+                    "<!doctype html><title>Dashboard</title><style>body{font:16px sans-serif;margin:32px}"
+                    "h1{color:#2563eb}.bar{height:18px;background:#2563eb;margin:6px 0}</style>"
+                    "<h1>Quarterly dashboard</h1><p id=state>Static page.</p>"
+                    "<div class=bar style=width:60%></div><div class=bar style=width:45%></div>"
+                    "<script>document.getElementById('state').textContent = 'A script ran.'</script>"
+                )
                 self.script = [
                     AIMessage(
-                        content="Created [report.pdf](out/report.pdf), [totals.csv](out/totals.csv) and "
-                        "[summary.md](out/summary.md), and see [the app](app.py)."
+                        # Absolute: a chat that started in a worktree reads relative paths from it.
+                        content=f"Created [report.pdf]({out}/report.pdf), [totals.csv]({out}/totals.csv), "
+                        f"[summary.md]({out}/summary.md) and [the dashboard]({out}/dashboard.html), and see "
+                        "[the app](app.py)."
                     )
                 ]
             elif prompt.startswith("fixture: commands"):
@@ -440,7 +450,11 @@ class FixtureModel(ScriptedModel):
                         {"prompt": "The same hills at night", "images": [sunrise]},
                         "fixture-edit",
                     ),
-                    AIMessage(content="Made two sunrise images and a night version of the first."),
+                    # Linked as agents link what they made: shown once, where the tool made it.
+                    AIMessage(
+                        content="Made two sunrise images and "
+                        "[a night version](generated-images/the-same-hills-at-night.png) of the first."
+                    ),
                 ]
             elif prompt.startswith("fixture: transcript"):
                 self.script = [

@@ -33,6 +33,13 @@
   overflow: auto;
   padding: 20px 28px;
 }
+.file-preview-html {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  /* A page without its own background is white, as in a browser, in either theme. */
+  background: white;
+}
 .file-preview-image {
   display: grid;
   flex: 1;

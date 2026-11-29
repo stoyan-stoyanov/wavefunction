@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { openExternal } from "@/lib/api";
 import { codingApi, type LinkPreview } from "./api";
-import { FileLinks, LinkedFilesThread, linkedFile } from "./file-links";
+import { FileLinks, LinkedFilesThread, linkedFile, ShownImages } from "./file-links";
 import "./link-previews.css";
 
 /** Opens the files a chat's transcript links, and reads them from that chat's folders. */
@@ -26,6 +26,12 @@ export function ChatFileLinks({
 
 /** A picture or video a reply names: a file in the chat's folders, or a web address. */
 export type Media = { path: string } | { url: string };
+
+// A link may name the file from the chat's folder, from where it sits, or by its full path.
+const sameFile = (linked: string, shown: string) => {
+  const bare = linked.replace(/^\.\//, "");
+  return bare === shown || bare.endsWith(`/${shown}`) || shown.endsWith(`/${bare}`);
+};
 
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
 const VIDEO = /\.(mp4|webm|mov|m4v)$/i;
@@ -313,7 +319,12 @@ const mediaKey = (media: Media) => ("path" in media ? `file:${media.path}` : med
 
 /** Pictures, players and cards for what a finished reply links, below its text. */
 export function ReplyPreviews({ text }: { text: string }) {
-  const { pages, images, videos } = useMemo(() => replyLinks(text), [text]);
+  const shown = useContext(ShownImages);
+  const links = useMemo(() => replyLinks(text), [text]);
+  const { pages, videos } = links;
+  const images = links.images.filter(
+    (media) => !("path" in media && shown.some((path) => sameFile(media.path, path))),
+  );
   if (!pages.length && !images.length && !videos.length) return null;
   return (
     <div className="reply-previews">

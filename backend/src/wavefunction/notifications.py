@@ -8,6 +8,7 @@ notify: their main chat does, when it finishes or while a helper waits on the us
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 from contextlib import suppress
 from typing import Any
@@ -83,6 +84,40 @@ def settings(repository) -> dict[str, bool]:
     }
 
 
+# Notifications show plain text, so a reply's Markdown is reduced to its words: block markers per
+# line, table cells, links, then inline marks outside code, whose text is kept as written.
+_BLOCKS = re.compile(
+    r"^ {0,3}(?:```.*|~~~.*|(?:[-*_] *){3,}|\|?(?: *:?-+:? *\|)+ *:?-*:? *)$"  # fences, rules, table rules
+    r"|^ {0,3}(?:#{1,6} +|> ?)"  # headings, quotes
+    r"|^ *(?:[-*+]|\d+[.)]) +(?:\[[ xX]\] +)?",  # list items and their check boxes
+    re.M,
+)
+_TABLE_ROW = re.compile(r"^ *\|(.*)\| *$", re.M)
+_LINKS = re.compile(r"<(https?://[^>\s]+)>|!?\[([^\]]*)\]\([^)]*\)")
+_CODE = re.compile(r"(`+)(.+?)\1", re.S)
+_INLINE = (
+    (re.compile(r"</?[a-zA-Z][\w-]*(?:\s[^>]*)?/?>"), ""),
+    (re.compile(r"(\*\*|__|~~)(\S(?:.*?\S)?)\1"), r"\2"),
+    (re.compile(r"(?<![\w*])\*(\S(?:[^*]*?\S)?)\*(?![\w*])"), r"\1"),
+    (re.compile(r"(?<!\w)_(\S(?:[^_]*?\S)?)_(?!\w)"), r"\1"),
+)
+# A mark escaped with a backslash is text: set aside first, as a private-use character, and put back.
+_ESCAPED = re.compile(r"\\([!-/:-@\[-`{-~])")
+_SET_ASIDE = re.compile("[\ue000-\ue07f]")
+
+
+def _plain(markdown: str | None) -> str:
+    text = _BLOCKS.sub("", _ESCAPED.sub(lambda m: chr(0xE000 + ord(m.group(1))), markdown or ""))
+    text = _TABLE_ROW.sub(lambda m: " · ".join(cell.strip() for cell in m.group(1).split("|")), text)
+    parts = _CODE.split(_LINKS.sub(lambda m: m.group(1) or m.group(2), text))
+    # split() gives prose, then each code span as its backticks and its text.
+    for index in range(0, len(parts), 3):
+        for pattern, replacement in _INLINE:
+            parts[index] = pattern.sub(replacement, parts[index])
+    text = "".join(part for index, part in enumerate(parts) if index % 3 != 1)
+    return _SET_ASIDE.sub(lambda m: chr(ord(m.group()) - 0xE000), text)
+
+
 def _excerpt(text: str | None, limit: int = 180) -> str:
     text = " ".join((text or "").split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
@@ -91,7 +126,7 @@ def _excerpt(text: str | None, limit: int = 180) -> str:
 def _notice(event: dict[str, Any], thread: dict[str, Any], previews: bool) -> dict[str, str]:
     kind = event["event_type"]
     if kind == "run_completed":
-        body = (_excerpt(event["text"]) or "Finished.") if previews else "A task finished."
+        body = (_excerpt(_plain(event["text"])) or "Finished.") if previews else "A task finished."
     elif kind == "run_failed":
         body = (
             ("Stopped: " + _excerpt(event["message"], 160)) if previews else "A task stopped with an error."
@@ -101,7 +136,7 @@ def _notice(event: dict[str, Any], thread: dict[str, Any], previews: bool) -> di
     # Without previews, nothing the chat says or is called reaches the lock screen.
     return {
         "thread_id": thread["id"],
-        "title": _excerpt(thread["title"], 80) if previews else "Wavefunction",
+        "title": _excerpt(_plain(thread["title"]), 80) if previews else "Wavefunction",
         "body": body,
     }
 

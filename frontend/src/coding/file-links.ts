@@ -4,6 +4,9 @@ import { createContext } from "react";
 export const FileLinks = createContext<((path: string) => void) | null>(null);
 /** The chat whose folders the files a reply links are read from. */
 export const LinkedFilesThread = createContext<string | null>(null);
+/** The files its turn already shows above a reply, such as the images its image tool made: a
+ * reply that links one doesn't show it again below its text. */
+export const ShownImages = createContext<readonly string[]>([]);
 /** The path a link names, or null for web links, anchors and other schemes. */
 export function linkedFile(href: string | undefined) {
   if (!href || href.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(href)) return null;
