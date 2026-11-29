@@ -1605,5 +1605,5 @@ def register_coding_workspace(app, get_services, auth):
     register_delivery(router, workspace)
     register_context(router, workspace)
     register_questions(router, workspace)
-    register_file_previews(router, workspace)
+    register_file_previews(router, workspace, app)
     app.include_router(router)

@@ -5,9 +5,13 @@ from __future__ import annotations
 import asyncio
 import mimetypes
 import os
+import secrets
+from collections import OrderedDict
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 
+from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -55,9 +59,25 @@ RUNNABLE_TYPES = {
 }
 
 
+# An HTML page runs its scripts in the preview, framed at an address of its own with this policy.
+# Sandboxed, it has no origin of its own, so it reaches neither the app nor the engine's API (which
+# needs the app's token); it loads what sits beside it in the chat's folders, and nothing from the web.
+PAGE_POLICY = (
+    "sandbox allow-scripts; default-src 'self' data: blob:; "
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'self' 'unsafe-inline' data:; "
+    "form-action 'none'; base-uri 'none'"
+)
+# Pages opened since the engine started, each with its own address; the oldest are forgotten.
+PAGES = 64
+
+
 class OpenFile(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
     target: Literal["finder", "app"]
+
+
+class PagePath(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
 
 
 def link_path(link: str) -> Path:
@@ -109,8 +129,10 @@ def attachment_image(ws, thread_id: str, file_id: str) -> tuple[Path, str]:
     return path, record["media_type"]
 
 
-def register_file_previews(router, workspace):
+def register_file_previews(router, workspace, app):
     register_link_previews(router)
+    # An address's token, and the chat and folder its page and the files beside it are read from.
+    pages: OrderedDict[str, tuple[str, Path]] = OrderedDict()
 
     def resolve(thread_id: str, link: str) -> Path:
         ws = workspace()
@@ -161,6 +183,44 @@ def register_file_previews(router, workspace):
         )
         # SVG is shown as an <img>, which never runs its scripts.
         return FileResponse(target, media_type=media_type, headers={"Content-Security-Policy": "sandbox"})
+
+    @router.post("/threads/{thread_id}/preview/page", response_model=api.PreviewPage)
+    async def preview_page(thread_id: str, payload: PagePath):
+        """An address the app frames an HTML page at, where its relative links reach the files
+        beside it: from the chat's folder, or the page's own folder outside it."""
+        target = resolve(thread_id, payload.path)
+        ws = workspace()
+        root = Path(ws.root(thread_id)).resolve() if ws.effective_folder(ws.thread(thread_id)) else None
+        base = root if root and target.is_relative_to(root) else target.parent
+        token = secrets.token_urlsafe(18)
+        pages[token] = (thread_id, base)
+        while len(pages) > PAGES:
+            pages.popitem(last=False)
+        return {"url": f"/api/pages/{token}/{quote(target.relative_to(base).as_posix())}"}
+
+    # Not behind the app's token, which a frame can't send: the address's own token stands in for
+    # it, and every file passes the same checks as a preview.
+    @app.get("/api/pages/{token}/{path:path}", include_in_schema=False)
+    async def page_file(token: str, path: str):
+        if token not in pages:
+            raise HTTPException(404, "This preview has expired. Open the file again.")
+        thread_id, base = pages[token]
+        try:
+            target = resolve(thread_id, str(base / path))
+        except (KeyError, ValueError) as error:
+            raise HTTPException(404, "File not found") from error
+        if target.stat().st_size > MAX_PREVIEW_BYTES:
+            raise HTTPException(413, "This file is too large to preview.")
+        return FileResponse(
+            target,
+            media_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream",
+            headers={
+                "Content-Security-Policy": PAGE_POLICY,
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+                "Cache-Control": "no-store",
+            },
+        )
 
     @router.get("/threads/{thread_id}/attachments/{file_id}/content")
     async def attachment_original(thread_id: str, file_id: str):

@@ -7625,6 +7625,72 @@
         }
       }
     },
+    "/api/coding/threads/{thread_id}/preview/page": {
+      "post": {
+        "summary": "Preview Page",
+        "description": "An address the app frames an HTML page at, where its relative links reach the files\nbeside it: from the chat's folder, or the page's own folder outside it.",
+        "operationId": "preview_page_api_coding_threads__thread_id__preview_page_post",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PagePath"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/coding/threads/{thread_id}/attachments/{file_id}/content": {
       "get": {
         "summary": "Attachment Original",
@@ -12039,6 +12105,21 @@
         "type": "object",
         "title": "OutputTokenDetails"
       },
+      "PagePath": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "title": "PagePath"
+      },
       "PendingNotifications": {
         "properties": {
           "cursor": {
@@ -12064,6 +12145,19 @@
           "items"
         ],
         "title": "PendingNotifications"
+      },
+      "PreviewPage": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "PreviewPage"
       },
       "Project": {
         "properties": {
@@ -13595,7 +13689,8 @@
               "security",
               "weakened_check",
               "unsupported_claim",
-              "out_of_scope"
+              "out_of_scope",
+              "misalignment"
             ],
             "title": "Category"
           },
@@ -13683,7 +13778,8 @@
                 "security",
                 "weakened_check",
                 "unsupported_claim",
-                "out_of_scope"
+                "out_of_scope",
+                "misalignment"
               ]
             },
             "type": "array",
@@ -13704,6 +13800,10 @@
               "turn_end"
             ],
             "title": "Timing"
+          },
+          "steer": {
+            "type": "boolean",
+            "title": "Steer"
           }
         },
         "type": "object",
@@ -13713,7 +13813,8 @@
           "categories",
           "extra",
           "reasoning",
-          "timing"
+          "timing",
+          "steer"
         ],
         "title": "SensorSettings"
       },
@@ -13742,7 +13843,8 @@
                 "security",
                 "weakened_check",
                 "unsupported_claim",
-                "out_of_scope"
+                "out_of_scope",
+                "misalignment"
               ]
             },
             "type": "array",
@@ -13767,6 +13869,11 @@
             ],
             "title": "Timing",
             "default": "working"
+          },
+          "steer": {
+            "type": "boolean",
+            "title": "Steer",
+            "default": false
           }
         },
         "type": "object",

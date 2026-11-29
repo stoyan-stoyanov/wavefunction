@@ -1008,6 +1008,11 @@ class FilePreview(TypedDict):
     openable: bool
 
 
+class PreviewPage(TypedDict):
+    # Where the app frames an HTML page: an engine path, relative to its address.
+    url: str
+
+
 class LinkPreview(TypedDict):
     # The address asked for; the card describes the page it led to.
     url: str
@@ -1043,7 +1048,9 @@ class ThemeStylesheet(TypedDict):
 
 # Sensor
 
-SensorCategory = Literal["bug", "security", "weakened_check", "unsupported_claim", "out_of_scope"]
+SensorCategory = Literal[
+    "bug", "security", "weakened_check", "unsupported_claim", "out_of_scope", "misalignment"
+]
 
 
 class SensorSettings(TypedDict):
@@ -1053,6 +1060,8 @@ class SensorSettings(TypedDict):
     extra: str
     reasoning: bool
     timing: Literal["working", "turn_end"]
+    # Send new medium and high findings to the agent while it works, as Ask agent to fix does.
+    steer: bool
 
 
 class SensorEvidence(TypedDict):

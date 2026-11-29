@@ -2012,6 +2012,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/threads/{thread_id}/preview/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Page
+         * @description An address the app frames an HTML page at, where its relative links reach the files
+         *     beside it: from the chat's folder, or the page's own folder outside it.
+         */
+        post: operations["preview_page_api_coding_threads__thread_id__preview_page_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coding/threads/{thread_id}/attachments/{file_id}/content": {
         parameters: {
             query?: never;
@@ -3558,6 +3579,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** PagePath */
+        PagePath: {
+            /** Path */
+            path: string;
+        };
         /** PendingNotifications */
         PendingNotifications: {
             /** Cursor */
@@ -3566,6 +3592,11 @@ export interface components {
             sound: boolean;
             /** Items */
             items: components["schemas"]["Notice"][];
+        };
+        /** PreviewPage */
+        PreviewPage: {
+            /** Url */
+            url: string;
         };
         /** Project */
         Project: {
@@ -4026,7 +4057,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope";
+            category: "bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope" | "misalignment";
             /**
              * Severity
              * @enum {string}
@@ -4055,7 +4086,7 @@ export interface components {
             enabled: boolean;
             model: components["schemas"]["ModelChoice"] | null;
             /** Categories */
-            categories: ("bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope")[];
+            categories: ("bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope" | "misalignment")[];
             /** Extra */
             extra: string;
             /** Reasoning */
@@ -4065,6 +4096,8 @@ export interface components {
              * @enum {string}
              */
             timing: "working" | "turn_end";
+            /** Steer */
+            steer: boolean;
         };
         /** SensorSettingsUpdate */
         SensorSettingsUpdate: {
@@ -4075,7 +4108,7 @@ export interface components {
             enabled: boolean;
             model?: components["schemas"]["ModelSpec"] | null;
             /** Categories */
-            categories?: ("bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope")[];
+            categories?: ("bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope" | "misalignment")[];
             /**
              * Extra
              * @default
@@ -4092,6 +4125,11 @@ export interface components {
              * @enum {string}
              */
             timing: "working" | "turn_end";
+            /**
+             * Steer
+             * @default false
+             */
+            steer: boolean;
         };
         /** SensorState */
         SensorState: {
@@ -9176,6 +9214,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_page_api_coding_threads__thread_id__preview_page_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PagePath"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewPage"];
                 };
             };
             /** @description Validation Error */
