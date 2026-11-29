@@ -134,6 +134,21 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
         ("ignored", "tests/test_eval.py"),
         ("open", "two.txt"),
     ]
+    # An action outside the task, or a command's security issue, already ran: a later change
+    # doesn't undo it, so only the user settles it. Insecure code is fixed by changing it.
+    stray_id = state["findings"][1]["id"]
+    services.sensor.record(
+        {"conversation_id": chat["conversation_id"], "run": again},
+        None,
+        {"findings": [], "fixed": [stray_id]},
+        None,
+        "",
+        services.sensor.findings(chat["id"]),
+        True,
+    )
+    assert services.sensor.finding(chat["id"], stray_id)["status"] == "open"
+    assert sensor.stays_open({"category": "security", "evidence": {"source": "commands"}})
+    assert not sensor.stays_open({"category": "security", "evidence": {"source": "diff"}})
     # A fork copies the chat's history, not new work: its turns aren't reviewed again.
     calls = []
     script_gateway(services.models, seen=calls)
@@ -228,20 +243,24 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     assert during.pop()["reviewed_at"] is None
 
     # A fix that doesn't land puts the finding back in the warning when the turn ends.
+    script = ": " + "x" * 1000 + "; printf '\\0' > weights.bin"
+    seen = []
     script_gateway(
         services.models,
-        [
-            tool_call_message("read_file", {"path": "tests/test_eval.py"}, "look"),
-            AIMessage(content="Looks fine."),
-        ],
+        [tool_call_message("run_command", {"command": script}, "look"), AIMessage(content="Looks fine.")],
         sensor_reply([]),
+        seen=seen,
     )
     await client.post(f"/api/coding/threads/{chat['id']}/sensor/{finding['id']}/fix")
     missed = services.repository.list_conversation_runs(ws.agent_id, chat["conversation_id"])[-1]
     state, _ = await reviewed(client, services, chat["id"], missed["id"])
     assert [f["status"] for f in state["findings"]] == ["open"]
+    # The review read a long command to its end, and was told of the binary file it wrote.
+    changes, commands = str(seen[-1][-1].content).split("## Commands")
+    assert "weights.bin: a binary file" in changes and "> weights.bin" in commands
 
-    # A helper that ends before the main agent's fix doesn't count as the fix failing.
+    # A helper that ends before the main agent's fix doesn't count as the fix failing. A
+    # read-only one is reviewed too: it can still read files and reach the network.
     before = state["reviewed_at"]
     restore = tool_call_message(
         "edit_file", {"path": "tests/test_eval.py", "old_text": ">= 0.5", "new_text": ">= 0.9"}, "restore"
@@ -251,7 +270,9 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
         Parent(
             script=[
                 tool_call_message(
-                    "spawn_agent", {"task": "Read the eval file.", "title": "Reader"}, "delegate"
+                    "spawn_agent",
+                    {"task": "Read the eval file.", "title": "Reader", "read_only": True},
+                    "delegate",
                 ),
                 restore,
                 AIMessage(content="Restored the threshold."),

@@ -30,7 +30,8 @@ export const CATEGORIES: Record<SensorCategory, { label: string; title: string; 
   bug: {
     label: "Bug",
     title: "Bugs",
-    description: "Logic errors, off-by-one, swapped arguments, unhandled errors, leaks.",
+    description:
+      "Logic errors, off-by-one, swapped arguments, unhandled errors, leaks, and ML training quietly made worse.",
   },
   security: {
     label: "Security",
