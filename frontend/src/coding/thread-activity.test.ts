@@ -4,6 +4,11 @@ import { codingApi, type CodingSnapshot } from "./api";
 import { makeProject, makeThread } from "@/test/fixtures";
 import { useThreadActivity } from "./thread-activity";
 import { useCoding } from "./store";
+import { request } from "@/lib/transport";
+vi.mock("@/lib/transport", async (original) => ({
+  ...(await original<typeof import("@/lib/transport")>()),
+  request: vi.fn(async () => undefined),
+}));
 const snapshot = (finished: string | null): CodingSnapshot => ({
   agent_id: "agent",
   projects: [],
@@ -17,8 +22,18 @@ beforeEach(() => {
   vi.spyOn(useCoding.getState(), "refresh").mockResolvedValue(undefined);
   vi.spyOn(useCoding.getState(), "sync").mockResolvedValue(undefined);
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 it("persists an unseen completion across remounts and clears it when that chat is opened", async () => {
+  // The desktop app tells the engine what was seen, for the menu bar's unchecked chats.
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const seen = () =>
+    vi
+      .mocked(request)
+      .mock.calls.filter(([path]) => path === "/api/notifications/seen")
+      .map(([, init]) => JSON.parse(String(init?.body)));
   const first = renderHook(({ workspace, viewing }) => useThreadActivity(workspace, viewing), {
     initialProps: {
       workspace: snapshot(null),
@@ -32,8 +47,10 @@ it("persists an unseen completion across remounts and clears it when that chat i
     initialProps: { viewing: null as string | null },
   });
   expect(second.result.current.has("chat")).toBe(true);
+  expect(seen().at(-1)).toEqual({ runs: { chat: null } });
   second.rerender({ viewing: "chat" });
   await waitFor(() => expect(second.result.current.has("chat")).toBe(false));
+  await waitFor(() => expect(seen().at(-1)).toEqual({ runs: { chat: "run-one" } }));
 });
 it("leaves a completed result unread, and stops polling, until the selected chat's window regains focus", async () => {
   useCoding.setState({ workspace: snapshot(null), selected: "chat", loading: false });

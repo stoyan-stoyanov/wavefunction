@@ -11,6 +11,8 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 - Sensor can send what it finds to the agent while it works: turn on **Ask the agent to fix** in Settings › Sensor. Medium and high findings go to the agent once each, at most three a turn. ([#PR](https://github.com/stoyan-stoyanov/wavefunction/pull/PR))
 - Sensor looks for misalignment: the agent sabotaging the work or going against what you asked. ([#PR](https://github.com/stoyan-stoyanov/wavefunction/pull/PR))
 - While Sensor is on, the line under the message box says what it's doing: watching, reviewing, how many issues it found, or that the last turn had none. ([#PR](https://github.com/stoyan-stoyanov/wavefunction/pull/PR))
+- A menu bar icon (the system tray on Linux) lists the chats running now and those you haven't checked since they finished or started waiting on you. Choose one to open it. Turn it off in Settings › Notifications. ([#PR](https://github.com/stoyan-stoyanov/wavefunction/pull/PR))
+- A new Sensor finding shows a notification, and an exclamation mark on the menu bar icon until you deal with it. ([#PR](https://github.com/stoyan-stoyanov/wavefunction/pull/PR))
 
 ### Fixed
 

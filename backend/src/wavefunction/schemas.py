@@ -30,6 +30,14 @@ class NotificationSettings(BaseModel):
     input: bool
     sound: bool
     previews: bool
+    # The menu bar icon listing running and unchecked chats.
+    tray: bool = True
+
+
+class SeenRuns(BaseModel):
+    """Each chat's last finished task the user has seen, by chat id."""
+
+    runs: dict[str, str | None]
 
 
 class SecretUpdate(BaseModel):

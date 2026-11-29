@@ -764,6 +764,9 @@ class Sensor:
                     "WHERE id = ? AND status = 'fix_requested'",
                     (now, finding_id),
                 )
+        if added or fixed or unfixed:
+            # Notifies, and updates the menu bar icon.
+            self.services.task_news.wake()
         return added
 
     def _rows(self, thread_id: str) -> list[dict[str, Any]]:
@@ -791,6 +794,7 @@ class Sensor:
                 "UPDATE sensor_findings SET status = ?, updated_at = ? WHERE id = ? AND thread_id = ?",
                 (status, now_iso(), finding_id, thread_id),
             )
+        self.services.task_news.wake()
         return self.finding(thread_id, finding_id)
 
     async def ask_fix(self, thread_id: str, finding_id: str, *, by_sensor: bool = False) -> dict[str, Any]:

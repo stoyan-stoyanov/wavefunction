@@ -13,7 +13,7 @@ let saved: Record<string, boolean>;
 beforeEach(() => {
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   permission = "not_requested";
-  saved = { desktop: false, input: true, sound: true, previews: true };
+  saved = { desktop: false, input: true, sound: true, previews: true, tray: true };
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "notification_permission") {
       // macOS asks once; the answer is whatever the person chose.
@@ -53,8 +53,15 @@ it("turns notifications on only once macOS allows them, then saves each choice a
   const previews = screen.getByRole("switch", { name: "Show previews" });
   await waitFor(() => expect(previews).toBeEnabled());
   fireEvent.click(previews);
-  await waitFor(() => expect(saved).toEqual({ desktop: true, input: true, sound: true, previews: false }));
+  await waitFor(() =>
+    expect(saved).toEqual({ desktop: true, input: true, sound: true, previews: false, tray: true }),
+  );
 
   fireEvent.click(screen.getByRole("button", { name: "Send test notification" }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("notification_test", { sound: true }));
+
+  // The menu bar icon turns off on its own, whatever macOS allows.
+  fireEvent.click(screen.getByRole("switch", { name: "Show in the menu bar" }));
+  await waitFor(() => expect(saved.tray).toBe(false));
+  expect(saved.desktop).toBe(true);
 });

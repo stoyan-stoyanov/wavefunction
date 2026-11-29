@@ -665,10 +665,29 @@ class Notice(TypedDict):
     body: str
 
 
+class TrayChat(TypedDict):
+    thread_id: str
+    title: str
+    # It has Sensor findings the user hasn't ignored or asked the agent to fix.
+    findings: bool
+
+
+class Tray(TypedDict):
+    """The chats the menu bar icon lists, newest first."""
+
+    running: list[TrayChat]
+    # Finished or waiting on the user, and not opened since; or with open Sensor findings.
+    unchecked: list[TrayChat]
+    # The icon shows an exclamation mark.
+    findings: bool
+
+
 class PendingNotifications(TypedDict):
     cursor: str
     sound: bool
     items: list[Notice]
+    # None while the menu bar icon is off.
+    tray: Tray | None
 
 
 # Coding workspace

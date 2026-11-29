@@ -20,7 +20,7 @@
     "targets": ["deb", "appimage"],
     "linux": {
       "deb": {
-        "depends": ["bubblewrap", "xdg-utils"]
+        "depends": ["bubblewrap", "xdg-utils", "libayatana-appindicator3-1"]
       }
     }
   }

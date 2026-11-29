@@ -3619,7 +3619,7 @@
     "/api/notifications/pending": {
       "get": {
         "summary": "Pending Notifications",
-        "description": "What the desktop shell shows next. It asks again with the cursor this returned, waiting up to\n`wait` seconds for a task to end or pause when there is nothing yet.",
+        "description": "What the desktop shell shows next. It asks again with the cursor this returned, waiting up\nto `wait` seconds for news when there is nothing yet.",
         "operationId": "pending_notifications_api_notifications_pending_get",
         "parameters": [
           {
@@ -3693,6 +3693,56 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/seen": {
+      "put": {
+        "summary": "Report Seen",
+        "description": "Each chat's last finished task the user has seen, which the interface keeps: the menu bar\nlists the chats whose newer work they haven't.",
+        "operationId": "report_seen_api_notifications_seen_put",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeenRuns"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -11939,6 +11989,11 @@
           "previews": {
             "type": "boolean",
             "title": "Previews"
+          },
+          "tray": {
+            "type": "boolean",
+            "title": "Tray",
+            "default": true
           }
         },
         "type": "object",
@@ -12136,13 +12191,24 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "tray": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Tray"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "required": [
           "cursor",
           "sound",
-          "items"
+          "items",
+          "tray"
         ],
         "title": "PendingNotifications"
       },
@@ -13607,6 +13673,30 @@
           "value"
         ],
         "title": "SecretUpdate"
+      },
+      "SeenRuns": {
+        "properties": {
+          "runs": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Runs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs"
+        ],
+        "title": "SeenRuns",
+        "description": "Each chat's last finished task the user has seen, by chat id."
       },
       "SensorEvidence": {
         "properties": {
@@ -15317,6 +15407,59 @@
           "description"
         ],
         "title": "ToolSummary"
+      },
+      "Tray": {
+        "properties": {
+          "running": {
+            "items": {
+              "$ref": "#/components/schemas/TrayChat"
+            },
+            "type": "array",
+            "title": "Running"
+          },
+          "unchecked": {
+            "items": {
+              "$ref": "#/components/schemas/TrayChat"
+            },
+            "type": "array",
+            "title": "Unchecked"
+          },
+          "findings": {
+            "type": "boolean",
+            "title": "Findings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "running",
+          "unchecked",
+          "findings"
+        ],
+        "title": "Tray",
+        "description": "The chats the menu bar icon lists, newest first."
+      },
+      "TrayChat": {
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "title": "Thread Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "findings": {
+            "type": "boolean",
+            "title": "Findings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "thread_id",
+          "title",
+          "findings"
+        ],
+        "title": "TrayChat"
       },
       "TreeEntry": {
         "properties": {
