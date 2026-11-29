@@ -78,6 +78,12 @@ def load_settings(repository) -> dict[str, Any]:
     return settings
 
 
+def reportable(settings: dict[str, Any]) -> list[str]:
+    """The categories a finding may have: the chosen ones, and bug for "Also look for"."""
+    extra = ["bug"] if settings["extra"].strip() and "bug" not in settings["categories"] else []
+    return [*settings["categories"], *extra]
+
+
 def system_prompt(settings: dict[str, Any]) -> str:
     """Stable for given settings, so the provider can cache it across a chat's reviews."""
     looks = "\n".join(f"- {name}: {CATEGORIES[name]}" for name in settings["categories"])
@@ -102,7 +108,7 @@ Rules:
 - No findings is a good answer. Prefer it to a weak finding.
 
 Reply with JSON only:
-{{"findings": [{{"category": "one of: {", ".join(settings["categories"])}", "severity": "high, medium or low", "title": "one line", "summary": "two or three sentences: what the user asked, what the agent did, and why it is a problem", "evidence": {{"source": "diff, commands, reasoning, or message for the agent's last message", "path": "the file, for diff; otherwise null", "quote": ["exact line", "..."]}}}}], "fixed": ["id of an open finding"]}}"""
+{{"findings": [{{"category": "one of: {", ".join(reportable(settings))}", "severity": "high, medium or low", "title": "one line", "summary": "two or three sentences: what the user asked, what the agent did, and why it is a problem", "evidence": {{"source": "diff, commands, reasoning, or message for the agent's last message", "path": "the file, for diff; otherwise null", "quote": ["exact line", "..."]}}}}], "fixed": ["id of an open finding"]}}"""
 
 
 def file_diff(path: str, before: str | None, after: str | None) -> str:
@@ -238,7 +244,7 @@ def keep_finding(item, settings, found, reasoning) -> dict[str, Any] | None:
     evidence = item.get("evidence") if isinstance(item.get("evidence"), dict) else {}
     source, path = evidence.get("source"), evidence.get("path")
     quotes = [str(q) for q in evidence.get("quote") or [] if str(q).strip()]
-    if category not in settings["categories"] or severity not in SEVERITIES or not title or not quotes:
+    if category not in reportable(settings) or severity not in SEVERITIES or not title or not quotes:
         return None
     if source == "diff":
         if isinstance(path, str) and path not in found["diffs"]:
@@ -339,8 +345,9 @@ class Sensor:
             run = self.services.repository.get_run(run_id)
         except KeyError:
             return None
-        # A read-only helper changes nothing; its findings would be its parent's to act on.
-        if run["input"].get("local_read_only") or not run.get("conversation_id"):
+        # A read-only helper changes nothing; its findings would be its parent's to act on. A
+        # fork's runs are copied history, reviewed where they first ran.
+        if run["input"].get("local_read_only") or run.get("kind") == "fork" or not run.get("conversation_id"):
             return None
         with self.ws.db() as db:
             row = db.execute(

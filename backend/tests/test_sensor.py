@@ -60,6 +60,13 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
     (folder / "tests").mkdir(parents=True)
     (folder / "tests" / "test_eval.py").write_text(THRESHOLD)
     assert (await client.put("/api/sensor/settings", json={"enabled": True})).status_code == 422
+    # What "Also look for" finds is reported as a bug, even with Bugs unchecked.
+    custom = {"categories": ["security"], "extra": "Flag every schema migration."}
+    migration = {**LOOSENED, "category": "bug", "evidence": {"source": "commands", "quote": ["ALTER TABLE"]}}
+    assert (
+        sensor.keep_finding(migration, custom, {"commands": "$ ALTER TABLE users", "said": ""}, "")
+        is not None
+    )
     # The default timing: a review once the agent has made no change for a moment, here 50 ms.
     monkeypatch.setattr(sensor, "QUIET_SECONDS", 0.05)
     await enable(client, "working")
@@ -126,6 +133,16 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
         ("ignored", "tests/test_eval.py"),
         ("open", "two.txt"),
     ]
+    # A fork copies the chat's history, not new work: its turns aren't reviewed again.
+    calls = []
+    script_gateway(services.models, seen=calls)
+    fork = await client.post(f"/api/coding/threads/{chat['id']}/fork", json={"worktree": False})
+    assert fork.status_code == 201, fork.text
+    await asyncio.sleep(0.5)
+    assert (
+        calls == []
+        and not (await client.get(f"/api/coding/threads/{fork.json()['id']}/sensor")).json()["error"]
+    )
     other = await create(client, folder=str(folder))
     assert (await client.get(f"/api/coding/threads/{other['id']}/sensor")).json()["findings"] == []
     missing = await client.post(f"/api/coding/threads/{other['id']}/sensor/{finding['id']}/ignore")

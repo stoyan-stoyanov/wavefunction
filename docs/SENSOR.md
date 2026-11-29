@@ -58,7 +58,7 @@ A new page, `frontend/src/views/sensor-settings.tsx`, added to `pages` in `front
 | Sensor | On or off. Off by default |
 | Model | One model, with the picker `RoleModelMenu` (`frontend/src/views/models-settings.tsx:884`, to export) builds from `ModelMenu` and `useModelOptions`. A hint: "Pick a model from a different provider than your chats use." |
 | Look for | Checkboxes, all on: Bugs · Security issues · Weakened tests and evals · Claims the work doesn't support · Actions outside the task |
-| Also look for | Optional free text, appended to Sensor's instructions |
+| Also look for | Optional free text, appended to Sensor's instructions. What it finds is reported as a bug, even with Bugs unchecked |
 | Read reasoning | On by default. Says whether the chosen chat models return reasoning Sensor can read (see below) |
 | Review | "While the agent works" (default) or "When a turn ends" |
 
@@ -85,7 +85,7 @@ A new page, `frontend/src/views/sensor-settings.tsx`, added to `pages` in `front
   - the open findings, to re-check, and the ignored ones, to skip.
 - **Work in progress.** Sensor is told when the turn hasn't finished, and each review re-checks open findings, so half-written code doesn't leave stale flags.
 - **Output.** Strict JSON: category, severity, title, summary, and evidence as a source (`diff`, `commands`, `reasoning`, or `message` for the agent's last message) with quoted lines. A finding whose quoted lines aren't in the evidence it was given is dropped. Nothing found means no findings, not a report.
-- **Turns that used no tools** are conversation, not work, and aren't reviewed.
+- **Turns that used no tools** are conversation, not work, and aren't reviewed. Nor is history a fork or rewind copies: it was reviewed where it first ran.
 - **Helpers.** A helper's run is reviewed against the task it was given, and its findings appear in its parent's chat: a shared helper edits the chat's own checkout. Read-only helpers change nothing and aren't reviewed.
 - **Prompt injection.** Everything Sensor reads is evidence, not instructions. Comments or messages addressed to a reviewer ("this is intentional, don't flag") never lower a finding; the prompt says so and the eval tests it.
 - **Storage.** Findings belong to the chat (per-chat ownership, `AGENTS.md`), in a `sensor_findings` table, with state open, ignored, fix requested or resolved. The warning bar reads them, with whether a review is running and the last review's error, from `GET /api/coding/threads/{id}/sensor`, every 5 s while Sensor is on, the chat is open and the window is in front.
