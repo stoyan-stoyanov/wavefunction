@@ -219,6 +219,9 @@ def register_file_previews(router, workspace, app):
                 "X-Content-Type-Options": "nosniff",
                 "Referrer-Policy": "no-referrer",
                 "Cache-Control": "no-store",
+                # The sandboxed page has no origin of its own, so its module scripts and fetches of
+                # the files beside it are cross-origin; only those, behind the page's token.
+                "Access-Control-Allow-Origin": "null",
             },
         )
 

@@ -192,7 +192,9 @@ async def test_file_boundary_and_concurrent_edit_protection(coding, tmp_path, mo
     assert page.text == '<img src="chart.png">' and page.headers["content-type"].startswith("text/html")
     policy = page.headers["content-security-policy"]
     assert policy.startswith("sandbox allow-scripts;") and "default-src 'self' data: blob:;" in policy
-    assert (await client.get(address.replace("gallery.html", "chart.png"))).content == b"synthetic png"
+    # The sandboxed page has no origin, so its module scripts and fetches need CORS.
+    beside = await client.get(address.replace("gallery.html", "chart.png"), headers={"Origin": "null"})
+    assert beside.content == b"synthetic png" and beside.headers["access-control-allow-origin"] == "null"
     for path in ["%2E%2E/%2E%2E/outside.txt", "%2E%2E/escape", "%2E%2E/.git/config", "missing.png"]:
         assert (await client.get(address.replace("gallery.html", path))).status_code == 404, path
     assert (await client.get(address.replace(address.split("/")[3], "unknown"))).status_code == 404

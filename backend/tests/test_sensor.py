@@ -185,6 +185,14 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
         "[result 89abcdef] saved",
     ]
     assert services.sensor.access(owner).startswith("Full access")
+    # A finding from a turn that has ended doesn't steer the next one.
+    later = services.repository.create_run(
+        ws.agent_id, {"text": "Next task"}, chat["conversation_id"], spec=None
+    )
+    services.repository.update_run(later["id"], status="running")
+    await services.sensor.steer(owner, [{"id": "late", "severity": "high"}])
+    assert later["id"] not in services.sensor.steered
+    services.repository.update_run(later["id"], status="completed")
     # A fork copies the chat's history, not new work: its turns aren't reviewed again.
     calls = []
     script_gateway(services.models, seen=calls)

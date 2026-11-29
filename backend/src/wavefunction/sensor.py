@@ -693,26 +693,29 @@ class Sensor:
         # Only the last batch of a turn's changes decides which requested fixes it didn't make.
         added = self.record(owner, spec, answer, found, reasoning, known, ends_turn and not found["more"])
         if self.settings()["steer"] and not ends_turn:
-            await self.steer(owner["id"], added)
+            await self.steer(owner, added)
         return found["more"]
 
-    async def steer(self, thread_id: str, added: list[dict[str, Any]]) -> None:
+    async def steer(self, owner: dict[str, Any], added: list[dict[str, Any]]) -> None:
         """With "Ask the agent to fix" on, a new medium or high finding goes to the agent while it
-        works, as the user's Ask agent to fix would: each once, and a few per turn. Once the turn
-        has ended, it waits for the user rather than starting another."""
+        works, as the user's Ask agent to fix would: each once, and a few per turn. Only to the turn
+        it was found in, whose run, or a helper's main run, must still be going: once that turn has
+        ended, the finding waits for the user rather than steering another."""
+        thread_id, run = owner["id"], owner["run"]
+        turn = run.get("parent_run_id") if run.get("kind") == "subagent" else run["id"]
         try:
             conversation = self.ws.thread(thread_id)["conversation_id"]
         except KeyError:
             return
-        running = [
-            run["id"]
-            for run in self.services.repository.pending_conversation_runs(self.ws.agent_id, conversation)
-            if run["status"] == "running"
-        ]
-        for row in added if running else []:
-            if row["severity"] == "low" or self.steered.get(running[0], 0) >= STEERS_PER_TURN:
+        running = {
+            pending["id"]
+            for pending in self.services.repository.pending_conversation_runs(self.ws.agent_id, conversation)
+            if pending["status"] == "running"
+        }
+        for row in added if turn in running else []:
+            if row["severity"] == "low" or self.steered.get(turn, 0) >= STEERS_PER_TURN:
                 continue
-            self.steered[running[0]] = self.steered.get(running[0], 0) + 1
+            self.steered[turn] = self.steered.get(turn, 0) + 1
             try:
                 await self.ask_fix(thread_id, row["id"], by_sensor=True)
             except Exception:  # noqa: BLE001 - a steer that didn't reach the agent leaves the finding for the user
