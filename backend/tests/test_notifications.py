@@ -26,7 +26,12 @@ async def test_notifications_report_a_chat_that_finished_or_needs_the_user_unles
     parser, research = await create(client), await create(client)
     script_gateway(
         services.models,
-        [AIMessage(content="All   tests pass\nnow.")],
+        # Notifications show plain text: the reply's Markdown is reduced to its words.
+        [
+            AIMessage(
+                content="## Done\n\n**All**   tests pass in [`lexer_rules.py`](src/lexer_rules.py)\nnow."
+            )
+        ],
         [AIMessage(content="Summary of the parser work")],
         [tool_call_message("ask_user", {"questions": [{"id": "scope", "title": "Which module?"}]}, "ask")],
     )
@@ -34,7 +39,9 @@ async def test_notifications_report_a_chat_that_finished_or_needs_the_user_unles
     await services.runtime.wait(run["id"])
     title = ws.thread(parser["id"])["title"]
     finished = await pending(after=start["cursor"])
-    assert finished["items"] == [{"thread_id": parser["id"], "title": title, "body": "All tests pass now."}]
+    assert finished["items"] == [
+        {"thread_id": parser["id"], "title": title, "body": "Done All tests pass in lexer_rules.py now."}
+    ]
     # The chat on screen, in a focused window, gets none.
     assert (await pending(after=start["cursor"], visible=parser["id"]))["items"] == []
 

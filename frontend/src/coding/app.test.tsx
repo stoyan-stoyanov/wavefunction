@@ -130,15 +130,15 @@ it("attaches files dropped on the chat window and refuses drops elsewhere", asyn
 
 it("opens web links natively and previews linked files beside a still-usable composer", async () => {
   vi.stubGlobal("open", vi.fn());
-  vi.spyOn(codingApi, "filePreview").mockResolvedValue({
-    path: "/repo/out/totals.csv",
-    name: "totals.csv",
-    kind: "table",
-    size: 40,
-    previewable: true,
-    openable: true,
+  vi.spyOn(codingApi, "filePreview").mockImplementation(async (_thread, path) => {
+    const name = path.split("/").pop()!;
+    const kind = name.endsWith(".csv") ? ("table" as const) : ("text" as const);
+    return { path: `/repo/${path}`, name, kind, size: 40, previewable: true, openable: true };
   });
-  vi.spyOn(codingApi, "filePreviewText").mockResolvedValue('region,total\nNorth,"1,200"\n');
+  const page = "<h1>Totals</h1>";
+  vi.spyOn(codingApi, "filePreviewText").mockImplementation(async (_thread, path) =>
+    path.endsWith(".html") ? page : 'region,total\nNorth,"1,200"\n',
+  );
   const openFile = vi.spyOn(codingApi, "openFile").mockResolvedValue(undefined);
   vi.spyOn(codingApi, "linkPreview").mockImplementation(async (url) => ({
     url,
@@ -149,7 +149,9 @@ it("opens web links natively and previews linked files beside a still-usable com
     image: null,
     icon: null,
   }));
-  const reply = "Read [the docs](https://example.com/docs?q=wave) and [totals.csv](out/totals.csv).";
+  const reply =
+    "Read [the docs](https://example.com/docs?q=wave), [totals.csv](out/totals.csv) and " +
+    "[the report](out/report.html).";
   useCoding.setState({
     details: {
       [thread.id]: {
@@ -182,6 +184,12 @@ it("opens web links natively and previews linked files beside a still-usable com
   await waitFor(() => expect(openFile).toHaveBeenCalledWith(thread.id, "/repo/out/totals.csv", "app"));
   fireEvent.click(within(pane).getByRole("button", { name: "Close preview" }));
   expect(screen.queryByRole("complementary", { name: "Preview of totals.csv" })).toBeNull();
+  // A web page is drawn as one, sandboxed so it runs nothing.
+  fireEvent.click(screen.getByRole("link", { name: "the report" }));
+  const report = await screen.findByRole("complementary", { name: "Preview of report.html" });
+  const frame = await within(report).findByTitle("report.html");
+  expect(frame).toHaveAttribute("sandbox", "");
+  expect(frame).toHaveAttribute("srcdoc", page);
 });
 
 it("runs a command the agent shared in a new terminal of its chat, shown in the Terminal tab", async () => {

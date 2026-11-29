@@ -48,6 +48,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CodingMarkdown } from "./markdown";
 import { ChatFileLinks } from "./link-previews";
+import { RunReply } from "./run-reply";
 import { GeneratedImages } from "./generated-images";
 import { RunChecklist } from "@/components/task-checklist";
 import { RunActivity } from "@/components/trace-event";
@@ -814,7 +815,7 @@ const RunMessage = memo(function RunMessage({
           >
             {item.partial ? <p className="mb-2 text-xs text-muted-foreground">Interrupted response</p> : null}
             <div className="coding-answer">
-              <CodingMarkdown streaming={active && !item.complete}>{item.text}</CodingMarkdown>
+              <RunReply turn={transcript} text={item.text} streaming={active && !item.complete} />
             </div>
             {item === lastMessage ? details : null}
           </div>
