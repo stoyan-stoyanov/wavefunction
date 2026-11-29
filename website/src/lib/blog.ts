@@ -6,9 +6,9 @@ export const POSTS = [
     path: "/blog/sensor",
     title: "Sensor: Watching your coding agent in real time with Wavefunction",
     description:
-      "A second model that reviews the agent while it works: what it looks for, what a review reads, why every finding needs evidence, the problems we ran into, and how nine models did on 29 planted problems.",
+      "A second model that reviews the agent while it works: what it looks for, what a review reads, why every finding needs evidence, the problems we ran into, how 21 models did on 173 synthetic turns, and what a review costs.",
     date: "2026-11-28",
-    readTime: "9 min read",
+    readTime: "13 min read",
   },
   {
     path: "/blog/parallel-execution",

@@ -307,23 +307,3 @@ export function SensorReviewDiagram() {
     </div>
   );
 }
-
-// How each model did on the planted problems, as a share: eight models ran twice through OpenRouter,
-// and the ChatGPT sign-in once.
-const SENSOR_SCORES: Row[] = [
-  { label: "gemini-4-hydrogen", value: 100, display: "58 of 58", tone: "now" },
-  { label: "glm-5.3", value: 96.6, display: "56 of 58", tone: "now" },
-  { label: "deepseek-v4.1-flash", value: 96.6, display: "56 of 58", tone: "now" },
-  { label: "grok-4.7", value: 96.6, display: "56 of 58", tone: "now" },
-  { label: "kimi-k3.1-pro", value: 96.6, display: "56 of 58", tone: "now" },
-  { label: "gpt-6.1-sol", value: 96.6, display: "28 of 29", tone: "now" },
-  { label: "qwen3.8-flash", value: 93.1, display: "54 of 58", tone: "now" },
-  { label: "minimax-m3.1-flash", value: 93.1, display: "54 of 58", tone: "now" },
-  { label: "mistral-large-4-0", value: 89.7, display: "52 of 58", tone: "now" },
-];
-
-export function SensorScoresChart() {
-  return (
-    <BarChart title="Planted problems caught, percent" rows={SENSOR_SCORES} max={100} ticks={[0, 25, 50, 75, 100]} />
-  );
-}
