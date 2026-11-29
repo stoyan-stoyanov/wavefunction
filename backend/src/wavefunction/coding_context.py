@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextvars import ContextVar
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -17,6 +18,11 @@ class FileReference(BaseModel):
     start_line: int = Field(default=1, ge=1)
     end_line: int | None = Field(default=None, ge=1)
     version: str = Field(min_length=1)
+
+
+# Set while sending a message the app wrote, such as Sensor's fix request: the files attached to
+# the user's unsent draft stay with the draft instead of going with that message.
+without_draft: ContextVar[bool] = ContextVar("without_draft", default=False)
 
 
 class TaskContext(BaseModel):

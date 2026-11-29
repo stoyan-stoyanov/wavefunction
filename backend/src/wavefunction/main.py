@@ -63,6 +63,8 @@ from .schemas import (
     ZeroDataRetentionUpdate,
 )
 from .secrets import ENV_KEYS, SECRET_FILE_NAME, EnvFileSecretStore
+from .sensor import Sensor
+from .sensor_routes import register_sensor_routes
 from .spec_common import ModelSpec
 from .themes import register_theme_routes, themes_folder
 from .vercel_gateway import VercelGatewayCatalog
@@ -97,7 +99,7 @@ class Services:
         self.optional_warmup: asyncio.Task[None] | None = None
         self.repository = Repository(settings.database_path, settings.agent_dir)
         self.task_news = notifications.TaskNews()
-        self.repository.on_run_event = self.task_news.ring
+        self.repository.on_run_event = self.run_event
         self.secrets = EnvFileSecretStore(settings.agent_dir / SECRET_FILE_NAME)
         self.files = ProjectFileStore(settings.data_dir, self.repository)
         self.codex = CodexAuth(CodexAuthStore(settings.agent_dir / AUTH_FILE_NAME))
@@ -133,6 +135,11 @@ class Services:
             computer=self.computer,
             coding_workspace=self.coding_workspace,
         )
+        self.sensor = Sensor(self)
+
+    def run_event(self, event_type: str, run_id: str) -> None:
+        self.task_news.ring(event_type)
+        self.sensor.observe(run_id, event_type)
 
     async def start_optional_warmup(self) -> None:
         """Called after the first workspace response has been sent, once per service stack."""
@@ -298,6 +305,7 @@ Auth = Annotated[None, Depends(authorize)]
 register_computer_control(app, lambda: services, authorize)
 register_image_settings(app, lambda: services, authorize)
 register_theme_routes(app, lambda: themes_folder(services.settings.data_dir), authorize)
+register_sensor_routes(app, lambda: services, authorize)
 
 
 def not_found(error: KeyError) -> HTTPException:

@@ -92,7 +92,7 @@ class Repository:
         # History files whose schema this process has already brought up to date.
         self._ensured: set[Path] = set()
         # Told the type of each run event once it is saved, from whichever thread saved it.
-        self.on_run_event: Callable[[str], None] | None = None
+        self.on_run_event: Callable[[str, str], None] | None = None
         with self._connect() as connection:
             connection.executescript(CATALOG_SCHEMA)
 
@@ -668,6 +668,33 @@ class Repository:
                 (started_at, completed_at, run_id),
             )
 
+    def add_run_usage(self, run_id: str, usage: dict[str, Any], model: dict[str, Any]) -> None:
+        """Add Sensor's spending for a run to its total, and keep that part under "sensor" with
+        Sensor's model, so analytics counts it under that model rather than the run's."""
+        from .models import merge_usage
+
+        project_id = self._run_owner(run_id)
+        with self._lock, self._history(project_id) as connection:
+            row = connection.execute("SELECT usage_json FROM runs WHERE id = ?", (run_id,)).fetchone()
+            current = json.loads(row[0] or "{}") if row else {}
+
+            # Only figures the run reported itself: added to one it didn't, such as the price of
+            # a subscription model's run, Sensor's would read as the run model's own.
+            def reported(added: dict[str, Any], own: dict[str, Any]) -> dict[str, Any]:
+                return {
+                    key: reported(value, own[key]) if isinstance(value, dict) else value
+                    for key, value in added.items()
+                    if key in own and isinstance(value, dict) == isinstance(own[key], dict)
+                }
+
+            total = merge_usage(current, reported(usage, current)) if current else {}
+            total["sensor"] = {
+                **merge_usage(current.get("sensor"), usage),
+                "provider": model.get("provider"),
+                "model": model.get("model"),
+            }
+            connection.execute("UPDATE runs SET usage_json = ? WHERE id = ?", (json.dumps(total), run_id))
+
     def update_run(
         self,
         run_id: str,
@@ -745,7 +772,7 @@ class Repository:
                     (run_id, payload["id"], record["id"]),
                 )
         if self.on_run_event is not None:
-            self.on_run_event(event_type)
+            self.on_run_event(event_type, run_id)
         return hydrate("run_events", record)
 
     def preserve_assistant_start(self, run_id: str, event_id: str) -> None:

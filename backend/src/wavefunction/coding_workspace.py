@@ -28,7 +28,7 @@ from .change_review import ChangeReviews
 from .coding_access import DEFAULT_MODE_SETTING, register_access
 from .coding_checkpoints import Checkpoints
 from .coding_cleanup import CleanupSettings, WorktreeCleanup
-from .coding_context import Context, TaskContext, register_context
+from .coding_context import Context, TaskContext, register_context, without_draft
 from .coding_delivery import Delivery, register_delivery
 from .coding_questions import register_questions
 from .coding_recovery import Recovery
@@ -569,7 +569,7 @@ class CodingWorkspace:
         # The removal route runs in a worker thread. Pin bytes atomically with the
         # membership read until start_run has persisted its references (or failed).
         with self.lock:
-            files = self.attachments(thread_id)
+            files = [] if without_draft.get() else self.attachments(thread_id)
             ids = [file["id"] for file in files]
             self.pending_attachments.update(ids)
         try:
