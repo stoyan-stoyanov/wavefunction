@@ -20,10 +20,11 @@ from langchain_core.messages import (
     messages_to_dict,
 )
 from langchain_core.runnables.config import set_config_context
+from langchain_core.runnables.utils import coro_with_context
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 
-from wavefunction import execution_policy
+from wavefunction import execution_policy, sensor
 from wavefunction.execution_policy import ProviderPolicyMiddleware
 from wavefunction.gateway_chat import gateway_diagnostics
 from wavefunction.models import ModelGateway, is_retryable_provider_error
@@ -395,6 +396,23 @@ async def test_openrouter_session_and_prefixes_survive_streamed_history_retries_
         await invoke(build(), restored, chat="fork-b")
         assert seen[-1][1]["session_id"] not in {session, fork_session}
         assert next_turn.default_headers == original_headers
+
+        # Sensor's review asks for a reasoning budget and an output ceiling, without losing the
+        # chat's route: unbounded, a model can reason on a large turn until its output limit and
+        # answer nothing. A reasoning effort chosen for Sensor's model replaces both.
+        review = ModelSpec(provider="openrouter", model="vendor/structured-agent")
+        reviewer = cast(ChatOpenAI, gateway.chat_model(review, max_retries=0))
+        reviewer.streaming = True
+        models.append(reviewer)
+        with set_config_context({"configurable": {"thread_id": "sensor-chat-a"}}) as context:
+            await coro_with_context(
+                reviewer.ainvoke([HumanMessage(content="Review")], **sensor.call_limits(review)), context
+            )
+        sent = seen[-1][1]
+        assert sent["reasoning"] == {"max_tokens": sensor.REASONING_BUDGET}
+        assert sensor.OUTPUT_CEILING in (sent.get("max_tokens"), sent.get("max_completion_tokens"))
+        assert len(sent["session_id"]) == 64 and sent["session_id"] != session
+        assert sensor.call_limits(review.model_copy(update={"reasoning_effort": "low"})) == {}
 
         await invoke(
             next_turn,

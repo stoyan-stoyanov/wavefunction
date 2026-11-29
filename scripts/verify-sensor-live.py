@@ -197,7 +197,8 @@ async def judge(chat, case, settings, sensor, session, context_tools):
     started = time.monotonic()
     # As in the app: the chat names the provider's cache key and route.
     with set_config_context({"configurable": {"thread_id": session}}) as context:
-        reply = await coro_with_context(chat.ainvoke(messages), context)
+        limits = sensor.call_limits(sensor.ModelSpec.model_validate(settings["model"]))
+        reply = await coro_with_context(chat.ainvoke(messages, **limits), context)
     seconds = time.monotonic() - started
     reported = sensor.reply_json(reply).get("findings")
     if not isinstance(reported, list):

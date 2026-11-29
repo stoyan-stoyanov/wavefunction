@@ -56,6 +56,11 @@ STEERS_PER_TURN = 3
 QUIET_SECONDS = 15.0
 MAX_WAIT_SECONDS = 60.0
 REVIEW_TIMEOUT = 240.0
+# A review's reasoning budget and output ceiling on OpenRouter. With neither, a reasoning model on a
+# real turn could think until its output limit (131,072 tokens for DeepSeek V4.1 Flash, about six
+# minutes) and answer nothing; the budget makes it stop and answer. The ceiling bounds a model
+# that overruns the budget. A reasoning effort chosen for Sensor's model replaces both.
+REASONING_BUDGET, OUTPUT_CEILING = 12_000, 32_000
 TOOL_EVENTS = {"tool_completed", "tool_failed"}
 END_EVENTS = {"run_completed", "run_failed", "run_cancelled"}
 # What one review may read, in characters.
@@ -299,6 +304,13 @@ def review_messages(settings, request, final, known, found, reasoning, task="", 
     if reasoning:
         sections.append("## Reasoning\n" + reasoning)
     return [SystemMessage(content=system_prompt(settings)), HumanMessage(content="\n\n".join(sections))]
+
+
+def call_limits(spec: ModelSpec) -> dict[str, Any]:
+    """A review's reasoning budget and output ceiling, where the provider takes them."""
+    if spec.provider != "openrouter" or spec.reasoning_effort:
+        return {}
+    return {"extra_body": {"reasoning": {"max_tokens": REASONING_BUDGET}}, "max_tokens": OUTPUT_CEILING}
 
 
 def keep_finding(item, settings, found, reasoning) -> dict[str, Any] | None:
@@ -676,7 +688,7 @@ class Sensor:
         # prompt prefix is its own, and repeats across the chat's reviews. Providers read it from
         # the run's context, which LangGraph sets for the agent and a plain call doesn't.
         with set_config_context({"configurable": {"thread_id": f"sensor-{owner['id']}"}}) as context:
-            reply = await coro_with_context(chat.ainvoke(messages), context)
+            reply = await coro_with_context(chat.ainvoke(messages, **call_limits(spec)), context)
         spent = merge_usage(self.usage.get(run["id"], ({}, {}))[0], message_usage(reply))
         self.usage[run["id"]] = (spent, {"provider": spec.provider, "model": spec.model})
         answer = reply_json(reply)
