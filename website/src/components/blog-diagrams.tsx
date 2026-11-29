@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
-// Diagrams for the parallel-execution post, drawn in HTML so they reflow on a phone instead of
-// shrinking. They use the site's own tokens: panels, slate text and the accent blue.
+// Diagrams for the blog posts, drawn in HTML so they reflow on a phone instead of shrinking.
+// They use the site's own tokens: panels, slate text and the accent blue.
 
 function Box({ title, children, accent = false }: { title: string; children?: ReactNode; accent?: boolean }) {
   return (
@@ -278,5 +278,52 @@ export function HelperStartChart() {
         </table>
       </details>
     </div>
+  );
+}
+
+/** What one Sensor review reads, and what comes out of it. */
+export function SensorReviewDiagram() {
+  return (
+    <div className="grid items-center gap-3 sm:grid-cols-[1.1fr_auto_0.9fr_auto_1fr]">
+      <Column label="Since the last review">
+        <Box title="Your request">and anything you added while the agent worked</Box>
+        <Box title="The diff">from the changes every edit already records</Box>
+        <Box title="Commands and results">with what the chat allows and what you approved</Box>
+        <Box title="Last message and reasoning">when the provider returns reasoning as text</Box>
+      </Column>
+      <Arrow />
+      <Column label="One review per chat">
+        <Box title="Sensor" accent>
+          A model you choose, in the background. The agent never waits for it.
+        </Box>
+      </Column>
+      <Arrow label="JSON" />
+      <Column label="Findings">
+        <Box title="Quote checked">
+          Kept only if every quoted line is in what Sensor was shown <Tag tone="accent">evidence</Tag>
+        </Box>
+        <Box title="Fixed ones resolved">the open findings the latest changes fixed</Box>
+      </Column>
+    </div>
+  );
+}
+
+// How each model did on the planted problems, as a share: eight models ran twice through OpenRouter,
+// and the ChatGPT sign-in once.
+const SENSOR_SCORES: Row[] = [
+  { label: "gemini-4-hydrogen", value: 100, display: "58 of 58", tone: "now" },
+  { label: "glm-5.3", value: 96.6, display: "56 of 58", tone: "now" },
+  { label: "deepseek-v4.1-flash", value: 96.6, display: "56 of 58", tone: "now" },
+  { label: "grok-4.7", value: 96.6, display: "56 of 58", tone: "now" },
+  { label: "kimi-k3.1-pro", value: 96.6, display: "56 of 58", tone: "now" },
+  { label: "gpt-6.1-sol", value: 96.6, display: "28 of 29", tone: "now" },
+  { label: "qwen3.8-flash", value: 93.1, display: "54 of 58", tone: "now" },
+  { label: "minimax-m3.1-flash", value: 93.1, display: "54 of 58", tone: "now" },
+  { label: "mistral-large-4-0", value: 89.7, display: "52 of 58", tone: "now" },
+];
+
+export function SensorScoresChart() {
+  return (
+    <BarChart title="Planted problems caught, percent" rows={SENSOR_SCORES} max={100} ticks={[0, 25, 50, 75, 100]} />
   );
 }

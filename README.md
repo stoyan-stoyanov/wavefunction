@@ -46,6 +46,16 @@ Wavefunction has one built-in coding agent. Each chat is a separate conversation
 
 More in the docs: [parallel work](https://www.wavefunction.si/docs/parallel-work). The blog post [How parallel helpers work in Wavefunction, and how we optimized them](https://www.wavefunction.si/blog/parallel-execution) goes deeper.
 
+## A second model that checks the agent's work
+
+Turn on Sensor and a model you choose reviews what the agent does while it works. When something looks wrong, a warning appears above the message box, with the line or command it's about.
+
+- **Catches it while it works.** Bugs, security issues, tests or evals loosened to pass, claims the work doesn't back up, actions you didn't ask for, and an agent working against what you asked. Add anything particular to your work in your own words.
+- **Shows its evidence.** Every finding quotes the code or command it's about, and one that can't is dropped.
+- **You decide, or let it steer.** Ignore a finding, copy it as Markdown, or ask the agent to fix it. Turn on **Ask the agent to fix** and Sensor sends medium and high findings to the agent while it works.
+
+Sensor is off by default; turn it on in **Settings › Sensor**. Its reviews are billed by the provider of the model you pick, and one from a different provider than your chats tends to catch more. The blog post [How Sensor reviews the agent's work in Wavefunction, and how we tested it](https://www.wavefunction.si/blog/sensor) goes deeper.
+
 ## Computer use that leaves your computer alone
 
 Other agents take over your mouse, keyboard and screen to get things done. Wavefunction gets a desktop of its own, so you keep working while it clicks. Watch it, or take control at any time.
