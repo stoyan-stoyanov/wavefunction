@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 export const POSTS = [
   {
     path: "/blog/sensor",
-    title: "How Sensor reviews the agent’s work in Wavefunction, and how we tested it",
+    title: "Sensor: Watching your coding agent in real time with Wavefunction",
     description:
       "A second model that reviews the agent while it works: what it looks for, what a review reads, why every finding needs evidence, the problems we ran into, and how nine models did on 29 planted problems.",
     date: "2026-11-28",
