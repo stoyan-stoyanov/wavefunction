@@ -6,6 +6,7 @@ import json
 import pytest
 from conftest import ScriptedModel, script_gateway, tool_call_message
 from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.runnables import ensure_config
 from support import create
 
 from wavefunction import sensor
@@ -177,6 +178,14 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
                     during.append((await client.get(f"/api/coding/threads/{chat['id']}/sensor")).json())
             return await super()._agenerate(messages, **kwargs)
 
+    keys = []
+
+    class Reviewer(ScriptedModel):
+        async def _agenerate(self, messages, **kwargs):
+            # The conversation the provider's cache key and route are named for.
+            keys.append((ensure_config().get("configurable") or {}).get("thread_id"))
+            return await super()._agenerate(messages, **kwargs)
+
     def use(*models):
         queue = list(models)
         services.models.chat_model = lambda _model, **_kwargs: queue.pop(0)
@@ -203,14 +212,18 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
                 AIMessage(content="Done."),
             ]
         ),
-        ScriptedModel(script=sensor_reply([LOOSENED]), seen=seen),
-        ScriptedModel(script=sensor_reply([])),
+        Reviewer(script=sensor_reply([LOOSENED]), seen=seen),
+        Reviewer(script=sensor_reply([])),
     )
     run = await ws.send(chat["id"], "The accuracy eval fails. Fix the model so it passes.")
     [finding] = (await reviewed(client, services, chat["id"], run["id"]))[0]["findings"]
     assert services.repository.get_run(finding["run_id"])["kind"] == "subagent"
     request, task = str(seen[-1][-1].content).split("## Task the agent gave a helper")
     assert "Fix the model so it passes." in request and "Lower" not in request and "Lower" in task
+    # Both reviews, of the helper's work and the main agent's, share one key: the chat's own,
+    # not the agent's.
+    [key] = set(keys)
+    assert len(keys) == 2 and chat["id"] in key and key != chat["conversation_id"]
     # The helper's end isn't the chat's: its turn wasn't reviewed until the main agent's ended.
     assert during.pop()["reviewed_at"] is None
 

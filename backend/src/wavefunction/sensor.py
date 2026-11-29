@@ -19,6 +19,8 @@ from typing import Any
 from uuid import uuid4
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.runnables.config import set_config_context
+from langchain_core.runnables.utils import coro_with_context
 
 from .coding_context import without_draft
 from .models import merge_usage, message_usage
@@ -574,7 +576,11 @@ class Sensor:
         request, task = self.asked(run)
         messages = review_messages(settings, request, final, known, found, reasoning, task)
         chat = self.services.models.chat_model(spec)
-        reply = await chat.ainvoke(messages)
+        # The chat names the provider's cache key and route, apart from the agent's own: Sensor's
+        # prompt prefix is its own, and repeats across the chat's reviews. Providers read it from
+        # the run's context, which LangGraph sets for the agent and a plain call doesn't.
+        with set_config_context({"configurable": {"thread_id": f"sensor-{owner['id']}"}}) as context:
+            reply = await coro_with_context(chat.ainvoke(messages), context)
         spent = merge_usage(self.usage.get(run["id"], ({}, {}))[0], message_usage(reply))
         self.usage[run["id"]] = (spent, {"provider": spec.provider, "model": spec.model})
         answer = reply_json(reply)
