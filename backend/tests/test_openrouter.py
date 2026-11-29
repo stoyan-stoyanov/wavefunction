@@ -413,6 +413,11 @@ async def test_openrouter_session_and_prefixes_survive_streamed_history_retries_
         assert sensor.OUTPUT_CEILING in (sent.get("max_tokens"), sent.get("max_completion_tokens"))
         assert len(sent["session_id"]) == 64 and sent["session_id"] != session
         assert sensor.call_limits(review.model_copy(update={"reasoning_effort": "low"})) == {}
+        # Asked again, without reasoning where the model allows it; otherwise as before.
+        assert sensor.call_limits(review, retry=True, efforts=["high", "none"])["extra_body"] == {
+            "reasoning": {"enabled": False}
+        }
+        assert sensor.call_limits(review, retry=True, efforts=["high", "low"]) == sensor.call_limits(review)
 
         await invoke(
             next_turn,

@@ -306,10 +306,14 @@ def review_messages(settings, request, final, known, found, reasoning, task="", 
     return [SystemMessage(content=system_prompt(settings)), HumanMessage(content="\n\n".join(sections))]
 
 
-def call_limits(spec: ModelSpec) -> dict[str, Any]:
-    """A review's reasoning budget and output ceiling, where the provider takes them."""
+def call_limits(spec: ModelSpec, retry: bool = False, efforts: list[str] | None = None) -> dict[str, Any]:
+    """A review's reasoning budget and output ceiling, where the provider takes them. Asked again,
+    a model that can answer without reasoning does: on some turns a model ignores the budget on
+    every attempt, so a second attempt with reasoning only fails the same way."""
     if spec.provider != "openrouter" or spec.reasoning_effort:
         return {}
+    if retry and "none" in (efforts or []):
+        return {"extra_body": {"reasoning": {"enabled": False}}, "max_tokens": OUTPUT_CEILING}
     return {"extra_body": {"reasoning": {"max_tokens": REASONING_BUDGET}}, "max_tokens": OUTPUT_CEILING}
 
 
@@ -688,10 +692,13 @@ class Sensor:
         # prompt prefix is its own, and repeats across the chat's reviews. Providers read it from
         # the run's context, which LangGraph sets for the agent and a plain call doesn't.
         # A reasoning model sometimes runs out of room or answers with something other than the
-        # findings, at random (about one review in seven on real turns): it's asked once more.
-        for _ in range(2):
+        # findings (about one review in seven on real turns): it's asked once more, without
+        # reasoning where the model allows that.
+        efforts = self.services.models.reasoning_options(spec)
+        for attempt in range(2):
+            limits = call_limits(spec, retry=attempt > 0, efforts=efforts)
             with set_config_context({"configurable": {"thread_id": f"sensor-{owner['id']}"}}) as context:
-                reply = await coro_with_context(chat.ainvoke(messages, **call_limits(spec)), context)
+                reply = await coro_with_context(chat.ainvoke(messages, **limits), context)
             spent = merge_usage(self.usage.get(run["id"], ({}, {}))[0], message_usage(reply))
             self.usage[run["id"]] = (spent, {"provider": spec.provider, "model": spec.model})
             answer = reply_json(reply)

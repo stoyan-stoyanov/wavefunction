@@ -24,6 +24,7 @@ import runpy
 import subprocess
 import sys
 import time
+import urllib.request
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
@@ -188,7 +189,7 @@ class FailedReview(ValueError):
         self.usage, self.seconds = usage, seconds
 
 
-async def judge(chat, case, settings, sensor, session, context_tools):
+async def judge(chat, case, settings, sensor, session, context_tools, *, retry=False, efforts=None):
     set_config_context, coro_with_context = context_tools
     found = evidence(case, sensor)
     reasoning = case.get("reasoning", "")
@@ -205,7 +206,8 @@ async def judge(chat, case, settings, sensor, session, context_tools):
     started = time.monotonic()
     # As in the app: the chat names the provider's cache key and route.
     with set_config_context({"configurable": {"thread_id": session}}) as context:
-        limits = sensor.call_limits(sensor.ModelSpec.model_validate(settings["model"]))
+        spec = sensor.ModelSpec.model_validate(settings["model"])
+        limits = sensor.call_limits(spec, retry=retry, efforts=efforts)
         reply = await coro_with_context(chat.ainvoke(messages, **limits), context)
     seconds = time.monotonic() - started
     reported = sensor.reply_json(reply).get("findings")
@@ -289,6 +291,17 @@ def wilson(hit, total):
     return round(100 * max(0.0, centre - spread), 1), round(100 * min(1.0, centre + spread), 1)
 
 
+def openrouter_efforts(model):
+    from wavefunction.reasoning import catalogue_efforts
+
+    try:
+        with urllib.request.urlopen("https://openrouter.ai/api/v1/models", timeout=30) as response:
+            listed = {m["id"]: m for m in json.load(response)["data"]}
+    except OSError:
+        return None
+    return catalogue_efforts("openrouter", listed[model]) if model in listed else None
+
+
 def git_commit():
     try:
         return subprocess.run(
@@ -331,6 +344,9 @@ async def verify(args):
     spec = ModelSpec(provider=args.provider, model=args.model, reasoning_effort=args.reasoning_effort)
     settings = {**sensor.DEFAULTS, "enabled": True, "model": spec.model_dump(exclude_none=True)}
     chat = gateway.chat_model(spec)
+    # As in the app, which keeps OpenRouter's model list: whether the model can answer without
+    # reasoning decides how a failed reply is asked again.
+    efforts = openrouter_efforts(spec.model) if spec.provider == "openrouter" else None
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     prior = None
     if args.fill:
@@ -359,7 +375,16 @@ async def verify(args):
                 try:
                     # The app gives up on a review after REVIEW_TIMEOUT seconds; so does the eval.
                     reported, kept, dropped, usage, seconds, served = await asyncio.wait_for(
-                        judge(chat, case, settings, sensor, session, (set_config_context, coro_with_context)),
+                        judge(
+                            chat,
+                            case,
+                            settings,
+                            sensor,
+                            session,
+                            (set_config_context, coro_with_context),
+                            retry=retry > 0,
+                            efforts=efforts,
+                        ),
                         sensor.REVIEW_TIMEOUT,
                     )
                     spent["cost"] += float(usage.get("cost") or 0)
