@@ -13,6 +13,7 @@ import {
   SetupVisual,
 } from "@/components/feature-visuals";
 import { ComputerVisual } from "@/components/computer-visual";
+import { SensorVisual } from "@/components/sensor-visual";
 import { HeroVideo } from "@/components/hero-video";
 import { buttonShape, Container, Download, Footer, Nav, Star } from "@/components/chrome";
 import { StarLink } from "@/components/download-link";
@@ -74,6 +75,7 @@ export default function Home() {
         <Hero />
         <WhyWavefunction />
         <ParallelWorkflows />
+        <Sensor />
         <Minimal />
         <ComputerUse />
         <Routines />
@@ -268,6 +270,58 @@ function ParallelWorkflows() {
             </li>
           ))}
         </ul>
+      </Container>
+    </section>
+  );
+}
+
+function Sensor() {
+  return (
+    <section id="sensor" className="scroll-mt-16 pt-44 sm:pt-64">
+      <Container>
+        <h2 className="reveal max-w-[24ch] text-[clamp(2rem,4.4vw,3.5rem)] font-semibold leading-[1.08] tracking-[-0.035em]">
+          A second model that checks the agent’s work
+        </h2>
+        <p className="reveal mt-7 max-w-[40rem] text-lg leading-relaxed text-soft sm:text-xl">
+          Turn on Sensor and a model you choose reviews what the agent does
+          while it works. When something looks wrong, a warning appears above
+          the message box, with the line or command it’s about.
+        </p>
+        <div className="mt-16 grid gap-14 lg:grid-cols-[1.25fr_0.75fr] lg:items-center lg:gap-16">
+          <div className="reveal min-w-0 rounded-[28px] bg-panel p-3 sm:p-8">
+            <SensorVisual />
+          </div>
+          <ul className="grid gap-x-10 gap-y-10 md:grid-cols-3 lg:grid-cols-1 lg:gap-y-8">
+            {[
+              {
+                title: "Catches it while it works",
+                description:
+                  "Bugs, security issues, tests loosened to pass, claims the work doesn’t back up, and an agent working against what you asked.",
+              },
+              {
+                title: "Shows its evidence",
+                description:
+                  "Each finding quotes the code or command it’s about, so you can judge it in a few seconds. What Sensor can’t point to, it doesn’t report.",
+              },
+              {
+                title: "Fix it in one click, or let it steer",
+                description:
+                  "Ignore a finding, copy it, or ask the agent to fix it. You can also let Sensor send what it finds to the agent straight away.",
+              },
+            ].map(({ title, description }) => (
+              <li key={title} className="reveal border-t border-text/15 pt-6">
+                <h3 className="text-[17px] font-medium">{title}</h3>
+                <p className="mt-3 text-[16px] leading-relaxed text-soft">
+                  {description}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <p className="reveal mt-10 text-sm text-faint">
+          Off by default. Its reviews use the model you pick.{" "}
+          <a href="/blog/sensor" className="text-accent underline underline-offset-4">Read the Sensor evaluation</a>.
+        </p>
       </Container>
     </section>
   );
