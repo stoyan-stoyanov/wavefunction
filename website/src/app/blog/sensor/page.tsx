@@ -382,6 +382,15 @@ export default function Page() {
         <SensorCostChart />
       </Diagram>
       <P>
+        What does “1,000 reviews” buy you? In this benchmark, each review is one Sensor check
+        on one synthetic coding turn. The price includes the reviewer’s retry if it needs one.
+        We supplied the coding agent’s work, so there’s no coding-agent cost in the chart.
+        In Wavefunction, an agent can make several model calls during a turn. Sensor can
+        check that turn several times as the work changes. If you choose end-of-turn reviews
+        only, a turn that fits in one review gets one check. A large set of file changes can
+        still take several checks, one batch at a time.
+      </P>
+      <P>
         Four models sit on the cost frontier. At 16 cents per 1,000 reviews,{" "}
         <C>granite-4.2-8b</C> caught 41 of the 122 planted problems. For another 10 cents per
         1,000, Inkling 2 Mini caught 108. Inkling 2 Small caught 117 for 60 cents, matching{" "}
