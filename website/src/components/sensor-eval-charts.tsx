@@ -21,8 +21,8 @@ type Axis = {
   label: string;
 };
 
-// Cost per 1,000 reviews on a log scale, from 10 cents to $30.
-const COST_RANGE = { min: Math.log10(0.1), max: Math.log10(30) };
+// Cost per 1,000 reviews on a log scale, from 10 cents to $40.
+const COST_RANGE = { min: Math.log10(0.1), max: Math.log10(40) };
 const COST: Axis = {
   value: (model) => model.per1k,
   place: (dollars) => ((Math.log10(dollars) - COST_RANGE.min) / (COST_RANGE.max - COST_RANGE.min)) * 100,

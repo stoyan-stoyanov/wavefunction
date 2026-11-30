@@ -125,8 +125,9 @@ since the pass and appends them, so a pass grows with the suite instead of being
 `RESULTS.md` and `summary.json`; several passes of one model and setting are pooled.
 
 Errors stay out of a model's caught share, but the report also gives it with each failed review
-counted as a miss (the app shows nothing for one), and its Pareto frontiers use that share. Fill a
-pass before comparing it.
+counted as a miss (the app shows nothing for one), and its Pareto frontiers use that share. Cost,
+tokens and time count every review that reached the model, failed ones included, since they were
+billed and waited for. Fill a pass before comparing it.
 
 Sensor's request changed on 2026-11-29 while these runs were made: a review on OpenRouter now asks
 for at most 12,000 reasoning tokens and 32,000 output tokens, and a reply without findings is asked

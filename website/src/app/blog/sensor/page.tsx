@@ -388,7 +388,7 @@ export default function Page() {
         reviews failed, 37 of them by running past the app’s four-minute limit and most of the rest
         because its provider turned the request away, so in the app it catches 82%.{" "}
         <C>command-a-plus</C> failed 68 times out of 250, almost always by replying without a list of
-        findings.
+        findings, and those replies were long enough to triple what its reviews cost.
       </P>
       <P>
         Running a model twice changed the outcome of 2% to 14% of cases, so a single run isn’t

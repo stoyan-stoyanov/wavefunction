@@ -115,7 +115,10 @@ def summarise(runs):
                 },
                 "misses": dict(Counter(c["why"] for c in planted if c["outcome"] == "missed")),
             }
-        usage = [c["usage"] for c in cases]
+        # A review that failed after reaching the model was still billed and waited for, so spending
+        # counts it; one skipped or timed out before any usage came back has nothing to count.
+        billed = [c for c in every if c["outcome"] != "error" or (c.get("usage") or {}).get("input")]
+        usage = [c["usage"] for c in billed]
         costs = [u["cost"] for u in usage if u.get("cost") is not None]
         inputs = sum(u["input"] for u in usage)
         entry["per_review"] = {
@@ -124,7 +127,7 @@ def summarise(runs):
             "output": round(statistics.mean(u["output"] for u in usage)) if usage else 0,
             "reasoning": round(statistics.mean(u["reasoning"] for u in usage)) if usage else 0,
             "cost": round(statistics.mean(costs), 6) if costs else None,
-            "seconds": round(statistics.median(c["seconds"] for c in cases), 1) if cases else 0,
+            "seconds": round(statistics.median(c["seconds"] for c in billed), 1) if billed else 0,
         }
         if len(passes) > 1:
             outcomes = defaultdict(set)
