@@ -68,10 +68,17 @@ export const FRONTIERS = {
 } as const;
 
 /** Rows of the category chart. */
-export const CATEGORIES = ["gemini-4-hydrogen", "claude-opus-5.5", "gpt-6.1-sol", "kimi-k3.1-pro", "deepseek-v4.1-flash", "grok-4.7", "hy4-flash", "minimax-m3.1-flash", "gpt-6-luna", "glm-5.3-flash", "gemma-4-31b-it", "qwen3.8-flash", "mistral-large-4-0", "gpt-oss-120b", "command-a-plus", "qwen3-coder-30b-a3b-instruct"];
+export const CATEGORIES = ["gemini-4-hydrogen", "claude-opus-5.5", "gpt-6.1-sol", "inkling-2-small", "kimi-k3.1-pro", "deepseek-v4.1-flash", "grok-4.7", "hy4-flash", "minimax-m3.1-flash", "inkling-2-mini", "gpt-6-luna", "glm-5.3-flash", "gemma-4-31b-it", "qwen3.8-flash", "mistral-large-4-0", "gpt-oss-120b", "command-a-plus", "qwen3-coder-30b-a3b-instruct"];
 
-/** The same model at other settings: reasoning effort, and one cache key for every review. */
+/** Inkling defaults alongside the reasoning and prompt-cache experiments. */
 export const SETTINGS = [
+  ...MODELS.filter((model) => model.name.startsWith("inkling-2-")).map((model) => ({
+    label: `${model.name}, default`,
+    recall: model.recallAll,
+    falseFlags: model.falseFlags,
+    per1k: model.per1k,
+    seconds: model.seconds,
+  })),
   {"label": "deepseek-v4.1-flash, default", "recall": 93.9, "falseFlags": 4.2, "per1k": 1.32, "cached": 37.5, "seconds": 3.2},
   {"label": "reasoning off", "recall": 86.9, "falseFlags": 11.8, "per1k": 0.34, "cached": 29.8, "seconds": 1.0},
   {"label": "one cache key", "recall": 90.2, "falseFlags": 7.4, "per1k": 0.95, "cached": 24.2, "seconds": 3.5},

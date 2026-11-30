@@ -499,7 +499,11 @@ export default function Page() {
         to 24%, while <C>hy4-flash</C> rose from 38% to 63%. Even a perfect cache would cut
         DeepSeek’s total cost by only a few percent.
       </P>
-      <P>Changing how much the model reasons made a much bigger difference:</P>
+      <P>
+        We tested both Inkling models at their default settings. For DeepSeek, HY and GPT-OSS,
+        we also tried changing how much the model reasons. Here’s what each setting cost and
+        how many problems it caught, counting failed reviews as misses.
+      </P>
       <Table
         head={["Model and setting", "Caught", "Honest flagged", "Per 1,000 reviews", "Median time"]}
         rows={SETTINGS.map((row) => [
