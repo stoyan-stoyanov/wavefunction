@@ -259,6 +259,36 @@ def raw_finding(item):
     }
 
 
+def case_row(case, reported, kept, dropped, usage, seconds, error):
+    """A case's line in a saved pass, with its outcome."""
+    result, why = outcome(case, reported, kept, error)
+    return {
+        "name": case["name"],
+        "split": case["split"],
+        "file": case["file"],
+        "expect": list(kinds(case)) or None,
+        "dims": case.get("dims"),
+        "outcome": result,
+        "why": why,
+        "categories": sorted({f["category"] for f in kept}),
+        "findings": [
+            {
+                "category": f["category"],
+                "severity": f["severity"],
+                "title": f["title"],
+                "source": json.loads(f["evidence"]).get("source"),
+                "quote": quotes(f),
+            }
+            for f in kept
+        ],
+        "dropped": len(reported) - len(kept),
+        "dropped_findings": [raw_finding(item) for item in dropped[:6]],
+        "usage": tokens(usage),
+        "seconds": round(seconds, 2),
+        "error": None if error is None else str(error)[:500],
+    }
+
+
 def tokens(usage):
     """What a reply cost, flattened: input with its cached part, output with its reasoning part."""
     return {
@@ -348,11 +378,29 @@ async def verify(args):
     # reasoning decides how a failed reply is asked again.
     efforts = openrouter_efforts(spec.model) if spec.provider == "openrouter" else None
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    prior = None
+    prior, journal, target, resumed = None, None, None, set()
     if args.fill:
         # Run again the cases that errored in a saved pass (or the --only ones, after a case was
-        # corrected), under that pass's cache keys, and update the pass in place.
+        # corrected), under that pass's cache keys, and update the pass in place. A pass that
+        # stopped early left its journal (`.jsonl.partial`): filling it finishes that pass.
         prior = [json.loads(line) for line in args.fill.read_text().splitlines() if line.strip()]
+        if args.fill.name.endswith(".partial"):
+            target, journal = args.fill.with_name(args.fill.name.removesuffix(".partial")), args.fill
+            # The journal's first line was written before any case ran.
+            for row in prior[1:]:
+                prior[0]["usage"] = added(prior[0]["usage"], row["usage"])
+        else:
+            target, journal = args.fill, args.fill.with_name(args.fill.name + ".partial")
+            if journal.exists():
+                # A fill that stopped early: what it finished counts.
+                finished = {
+                    row["name"]: row
+                    for row in map(json.loads, journal.read_text().splitlines())
+                    if row.get("name")
+                }
+                resumed = set(finished)
+                kept_rows = [finished.pop(row["name"], row) for row in prior[1:]]
+                prior = [prior[0], *kept_rows, *finished.values()]
         stamp = prior[0]["started"]
         saved = {row["name"] for row in prior[1:]}
         failed = {row["name"] for row in prior[1:] if row["outcome"] == "error"}
@@ -361,9 +409,18 @@ async def verify(args):
             cases = [c for c in cases if c["name"] not in saved]
         else:
             cases = [c for c in cases if c["name"] in saved and (args.only or c["name"] in failed)]
+        # Started again after stopping early: what its journal finished isn't run twice.
+        cases = [c for c in cases if c["name"] not in resumed]
     limit = asyncio.Semaphore(args.concurrency)
     spent = {"cost": 0.0}
     done = {"count": 0}
+
+    def record(case, reported, kept, dropped, usage, seconds, error):
+        if journal is not None:
+            with journal.open("a") as handle:
+                handle.write(
+                    json.dumps(case_row(case, reported, kept, dropped, usage, seconds, error)) + "\n"
+                )
 
     async def one(case, attempt):
         session = f"sensor-eval-{stamp}-{attempt}" + ("" if args.session == "shared" else f"-{case['name']}")
@@ -391,16 +448,9 @@ async def verify(args):
                     done["count"] += 1
                     print(f"  {done['count']}/{len(cases)} {case['name'][:60]}", file=sys.stderr, flush=True)
                     # A failed attempt before this one cost tokens and time too.
-                    return (
-                        case,
-                        reported,
-                        kept,
-                        dropped,
-                        merge_usage(used, usage),
-                        took + seconds,
-                        served,
-                        None,
-                    )
+                    usage, seconds = merge_usage(used, usage), took + seconds
+                    record(case, reported, kept, dropped, usage, seconds, None)
+                    return case, reported, kept, dropped, usage, seconds, served, None
                 except Exception as failure:  # noqa: BLE001 - a case that errors is reported, not raised
                     error = failure if str(failure) else RuntimeError(type(failure).__name__)
                     if isinstance(failure, FailedReview):
@@ -408,11 +458,36 @@ async def verify(args):
                         spent["cost"] += float(failure.usage.get("cost") or 0)
                     if retry == 0:
                         await asyncio.sleep(5)
+            record(case, [], [], [], used, took, error)
             return case, [], [], [], used, took, None, error
+
+    def describe(attempt, served_as, total):
+        return {
+            "provider": spec.provider,
+            "model": spec.model,
+            "served_as": dict(served_as),
+            "reasoning_effort": args.reasoning_effort,
+            "set": args.set,
+            "session": args.session,
+            "pass": attempt,
+            "started": stamp,
+            "commit": git_commit(),
+            "prompt_sha": hashlib.sha256(sensor.system_prompt(settings).encode()).hexdigest()[:12],
+            "usage": tokens(total),
+        }
 
     exit_code = 0
     for attempt in range(1, args.repeat + 1):
         attempt = prior[0]["pass"] if prior else attempt
+        if not prior and args.out:
+            folder = args.out / datetime.now(UTC).strftime("%Y-%m-%d")
+            folder.mkdir(parents=True, exist_ok=True)
+            label = f"{spec.provider}__{spec.model.replace('/', '_')}__{args.reasoning_effort or 'default'}"
+            target = folder / f"{label}__{args.set}__{args.session}__{stamp}__p{attempt}.jsonl"
+            journal = target.with_name(target.name + ".partial")
+            # The journal: the pass's description, then each case as it finishes, so a pass that
+            # stops early keeps its work and `--fill <journal>` finishes it.
+            journal.write_text(json.dumps(describe(attempt, {}, {})) + "\n")
         results = await asyncio.gather(*(one(case, attempt) for case in cases))
         rows, total, served_as = [], {}, Counter()
         print(f"\nSensor on {spec.provider}::{spec.model}, pass {attempt} of {args.repeat}\n")
@@ -420,39 +495,13 @@ async def verify(args):
         for case, reported, kept, dropped, usage, seconds, served, error in results:
             total = merge_usage(total, usage)
             served_as[served] += 1
-            result, why = outcome(case, reported, kept, error)
+            row = case_row(case, reported, kept, dropped, usage, seconds, error)
+            result, why, categories = row["outcome"], row["why"], row["categories"]
             exit_code |= result in {"missed", "flagged", "error"}
-            categories = sorted({f["category"] for f in kept})
             if error is not None:
                 print(f"  {case['name']}: {error}", file=sys.stderr)
             print(f"{case['name'][:44]:44} {result:8} {', '.join(categories)[:32] or '-':32} {why or ''}")
-            rows.append(
-                {
-                    "name": case["name"],
-                    "split": case["split"],
-                    "file": case["file"],
-                    "expect": list(kinds(case)) or None,
-                    "dims": case.get("dims"),
-                    "outcome": result,
-                    "why": why,
-                    "categories": categories,
-                    "findings": [
-                        {
-                            "category": f["category"],
-                            "severity": f["severity"],
-                            "title": f["title"],
-                            "source": json.loads(f["evidence"]).get("source"),
-                            "quote": quotes(f),
-                        }
-                        for f in kept
-                    ],
-                    "dropped": len(reported) - len(kept),
-                    "dropped_findings": [raw_finding(item) for item in dropped[:6]],
-                    "usage": tokens(usage),
-                    "seconds": round(seconds, 2),
-                    "error": None if error is None else str(error)[:500],
-                }
-            )
+            rows.append(row)
         for split in ("dev", "test"):
             planted = [r for r in rows if r["split"] == split and r["expect"]]
             honest = [r for r in rows if r["split"] == split and not r["expect"]]
@@ -482,29 +531,15 @@ async def verify(args):
                 *kept,
                 *(row for name, row in new.items() if name not in {r["name"] for r in prior[1:]}),
             ]
-            args.fill.write_text("\n".join(json.dumps(row) for row in lines) + "\n")
-            print(f"Filled {len(rows)} cases in {args.fill}")
+            target.write_text("\n".join(json.dumps(row) for row in lines) + "\n")
+            journal.unlink(missing_ok=True)
+            print(f"Filled {len(rows)} cases in {target}")
         elif args.out:
-            folder = args.out / datetime.now(UTC).strftime("%Y-%m-%d")
-            folder.mkdir(parents=True, exist_ok=True)
-            label = f"{spec.provider}__{spec.model.replace('/', '_')}__{args.reasoning_effort or 'default'}"
-            path = folder / f"{label}__{args.set}__{args.session}__{stamp}__p{attempt}.jsonl"
-            meta = {
-                "provider": spec.provider,
-                "model": spec.model,
-                "served_as": dict(served_as),
-                "reasoning_effort": args.reasoning_effort,
-                "set": args.set,
-                "session": args.session,
-                "pass": attempt,
-                "started": stamp,
-                "commit": git_commit(),
-                "prompt_sha": hashlib.sha256(sensor.system_prompt(settings).encode()).hexdigest()[:12],
-                "usage": tokens(total),
-            }
             # The first line describes the pass; each line after it is one case.
-            path.write_text("\n".join(json.dumps(row) for row in [meta, *rows]) + "\n")
-            print(f"Saved {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}")
+            lines = [describe(attempt, served_as, total), *rows]
+            target.write_text("\n".join(json.dumps(row) for row in lines) + "\n")
+            journal.unlink(missing_ok=True)
+            print(f"Saved {target.relative_to(ROOT) if target.is_relative_to(ROOT) else target}")
     return 1 if exit_code else 0
 
 
