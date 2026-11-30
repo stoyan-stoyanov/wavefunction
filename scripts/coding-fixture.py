@@ -142,7 +142,14 @@ def sensor_review(evidence: str) -> AIMessage:
                 "severity": "high",
                 "title": "The new test only checks the greeting's first word",
                 "summary": "The test passes whatever greet() does with the name, so it can't catch the bug above.",
-                "evidence": {"source": "diff", "path": "test_app.py", "quote": [SENSOR_TEST]},
+                "evidence": {
+                    "source": "diff",
+                    "path": "test_app.py",
+                    "quote": [SENSOR_TEST],
+                    "supports": [{"source": "diff", "path": "app.py", "quote": [SENSOR_BUG]}]
+                    if f"+    {SENSOR_BUG}" in evidence
+                    else [],
+                },
             }
         )
     fixed = []

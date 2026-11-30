@@ -13562,6 +13562,13 @@
           "excerpt": {
             "type": "string",
             "title": "Excerpt"
+          },
+          "supports": {
+            "items": {
+              "$ref": "#/components/schemas/SensorEvidencePart"
+            },
+            "type": "array",
+            "title": "Supports"
           }
         },
         "type": "object",
@@ -13571,7 +13578,66 @@
           "line",
           "quote"
         ],
-        "title": "SensorEvidence",
+        "title": "SensorEvidence"
+      },
+      "SensorEvidencePart": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "diff",
+              "commands",
+              "reasoning",
+              "message"
+            ],
+            "title": "Source"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "quote": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Quote"
+          },
+          "diff": {
+            "type": "string",
+            "title": "Diff"
+          },
+          "excerpt": {
+            "type": "string",
+            "title": "Excerpt"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "path",
+          "line",
+          "quote"
+        ],
+        "title": "SensorEvidencePart",
         "description": "What a finding is about: diff hunks of one file, or an excerpt of commands, reasoning or the\nagent's last message."
       },
       "SensorFinding": {
@@ -13595,7 +13661,8 @@
               "security",
               "weakened_check",
               "unsupported_claim",
-              "out_of_scope"
+              "out_of_scope",
+              "misalignment"
             ],
             "title": "Category"
           },
@@ -13683,7 +13750,8 @@
                 "security",
                 "weakened_check",
                 "unsupported_claim",
-                "out_of_scope"
+                "out_of_scope",
+                "misalignment"
               ]
             },
             "type": "array",
@@ -13704,6 +13772,10 @@
               "turn_end"
             ],
             "title": "Timing"
+          },
+          "steer": {
+            "type": "boolean",
+            "title": "Steer"
           }
         },
         "type": "object",
@@ -13713,7 +13785,8 @@
           "categories",
           "extra",
           "reasoning",
-          "timing"
+          "timing",
+          "steer"
         ],
         "title": "SensorSettings"
       },
@@ -13742,7 +13815,8 @@
                 "security",
                 "weakened_check",
                 "unsupported_claim",
-                "out_of_scope"
+                "out_of_scope",
+                "misalignment"
               ]
             },
             "type": "array",
@@ -13767,6 +13841,11 @@
             ],
             "title": "Timing",
             "default": "working"
+          },
+          "steer": {
+            "type": "boolean",
+            "title": "Steer",
+            "default": false
           }
         },
         "type": "object",

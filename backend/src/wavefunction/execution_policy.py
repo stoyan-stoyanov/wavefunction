@@ -390,9 +390,9 @@ def _is_user_message(message) -> bool:
             "plan_reminder",
             "environment",
             "helper_update",
+            "sensor",
         }
-        # Checkpoints from older versions contain the same notice without a source tag.
-        and message.content != TRUNCATION_NOTICE
+        and message.content != TRUNCATION_NOTICE  # Older checkpoints have no source tag.
     )
 
 
