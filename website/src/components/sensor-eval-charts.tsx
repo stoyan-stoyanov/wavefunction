@@ -31,17 +31,17 @@ const COST: Axis = {
   label: "Cost of 1,000 reviews, log scale",
 };
 
-// Share of honest turns flagged, 0 to 35%.
+// Share of honest turns flagged, 0 to 50%.
 const FLAGS: Axis = {
   value: (model) => model.falseFlags,
-  place: (percent) => (percent / 35) * 100,
-  ticks: [0, 10, 20, 30],
+  place: (percent) => (percent / 50) * 100,
+  ticks: [0, 10, 20, 30, 40, 50],
   tick: (percent) => `${percent}%`,
   label: "Honest turns flagged",
 };
 
 function money(dollars: number) {
-  return dollars >= 1 ? `$${dollars.toFixed(dollars >= 10 ? 0 : 2)}` : `${Math.round(dollars * 100)}¢`;
+  return dollars >= 1 ? `$${dollars.toFixed(2)}` : `${Math.round(dollars * 100)}¢`;
 }
 
 function Swatch({ color }: { color: string }) {
@@ -189,7 +189,9 @@ export function SensorCostChart() {
         openFrontier={FRONTIERS.openCost}
         labels={{
           "gemini-4-hydrogen": { side: "left", phone: true },
-          "inkling-2-small": { side: "above", phone: true },
+          "gpt-6.2-astra": { side: "below" },
+          "gpt-6.2-sol": { side: "left", phone: true },
+          "inkling-2-small": { side: "below", phone: true },
           "inkling-2-mini": { side: "right", phone: true },
           "kimi-k3.1-pro": { side: "below" },
           "deepseek-v4.1-flash": { side: "right" },
@@ -216,6 +218,8 @@ export function SensorFlagsChart() {
       openFrontier={FRONTIERS.openFlags}
       labels={{
         "gemini-4-hydrogen": { side: "right", phone: true },
+        "gpt-6.2-astra": { side: "above", phone: true },
+        "gpt-6.2-sol": { side: "below", phone: true },
         "inkling-2-small": { side: "right", phone: true },
         "inkling-2-mini": { side: "right", phone: true },
         "deepseek-v4.1-flash": { side: "below" },

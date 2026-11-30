@@ -1,0 +1,13 @@
+{
+  "provider": "openrouter",
+  "model": "anthropic/claude-fable-5.2",
+  "checked_at": "2026-11-30T20:09:54Z",
+  "split": "test",
+  "routing_attempts": 5,
+  "reviewed_cases": 0,
+  "cost_usd": 0,
+  "http_status": 404,
+  "available_endpoints": 0,
+  "total_endpoints": 4,
+  "provider_reason": "ZDR violation (account settings): 4 endpoints excluded"
+}

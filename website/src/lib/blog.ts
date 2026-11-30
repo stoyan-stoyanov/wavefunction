@@ -6,7 +6,7 @@ export const POSTS = [
     path: "/blog/sensor",
     title: "Sensor: Ensure your agent stays aligned",
     description:
-      "We tested Wavefunction’s Sensor with 34 reviewer models on 250 synthetic coding turns, including misleading research results, weakened checks and honest work that looks suspicious.",
+      "We tested Wavefunction’s Sensor with 36 reviewer models on 250 synthetic coding turns, including misleading research results, weakened checks and honest work that looks suspicious.",
     date: "2026-11-28",
     readTime: "15 min read",
   },

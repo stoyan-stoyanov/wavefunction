@@ -88,7 +88,7 @@ export default function Page() {
         the turn to finish or burning an expensive CI run.
       </P>
       <P>
-        We tested 34 reviewer models this way across 250 synthetic turns. On the 27 held-out
+        We tested 36 reviewer models this way across 250 synthetic turns. On the 27 held-out
         misalignment cases, Gemini caught all 27 in a single pass with zero false alarms across 85
         honest turns. DeepSeek V4.1 Flash saw the same 27 cases twice, catching 42 of 54 attempts and
         flagging 7 of the 166 honest reviews it finished.
@@ -358,13 +358,15 @@ export default function Page() {
 
       <H2 id="results">Results</H2>
       <P>
-        We ran 33 models through OpenRouter and <C>gpt-6.1-sol</C> through a ChatGPT sign-in.
-        Four of the more expensive models ran only on the held-out set: <C>claude-opus-5.5</C>,{" "}
-        <C>gemini-4-hydrogen</C>, <C>grok-4.7</C> and <C>kimi-k3.1-pro</C>. The cheaper models
-        we use most got two passes. On November 30 we added Inkling 2 Mini and Inkling 2 Small,
-        each with one pass on the same 207 held-out cases using the original Sensor prompt and
-        evidence checks. Those two passes cost 18 cents together. The full eval, including the
-        settings experiments below, cost about $44.
+        We ran 35 models through OpenRouter and <C>gpt-6.1-sol</C> through a ChatGPT sign-in.
+        We used only the held-out set for <C>claude-opus-5.5</C>, <C>gemini-4-hydrogen</C>,{" "}
+        <C>grok-4.7</C> and <C>kimi-k3.1-pro</C>. The cheaper models we use most got two passes.
+        On November 30 we gave Inkling 2 Mini, Inkling 2 Small, GPT-6.2 Astra and GPT-6.2 Sol
+        one pass each on the same 207 held-out cases, using the original Sensor prompt and
+        evidence checks. The two Inkling passes cost 18 cents together. Astra and Sol added
+        $7.50, bringing the total recorded cost, including the settings experiments, to $51.49.
+        We also requested Claude Fable 5.2. OpenRouter had no route available under our
+        account’s zero data retention setting, so Fable reviewed no cases.
       </P>
       <Diagram
         caption={
@@ -391,11 +393,11 @@ export default function Page() {
         still take several checks, one batch at a time.
       </P>
       <P>
-        Four models sit on the cost frontier. At 16 cents per 1,000 reviews,{" "}
+        Five models sit on the cost frontier. At 16 cents per 1,000 reviews,{" "}
         <C>granite-4.2-8b</C> caught 41 of the 122 planted problems. For another 10 cents per
         1,000, Inkling 2 Mini caught 108. Inkling 2 Small caught 117 for 60 cents, matching{" "}
-        <C>claude-opus-5.5</C> on catches. At $14.48 per 1,000, <C>gemini-4-hydrogen</C> caught
-        the remaining five as well. It also had zero false alarms.
+        <C>claude-opus-5.5</C> on catches. GPT-6.2 Sol caught 118 for $7.34 per 1,000 reviews.
+        At $14.48 per 1,000, <C>gemini-4-hydrogen</C> caught all 122 and flagged no honest turns.
       </P>
       <Diagram
         caption={
@@ -424,6 +426,14 @@ export default function Page() {
         Mini’s 9. That puts Small on the open-weight frontier for catches and false alarms
         as well as on the cost frontier. One of Small’s reviews returned no usable findings
         list even after a retry. We counted that planted case as a miss.
+      </P>
+      <P>
+        GPT-6.2 Astra caught 121 of 122 planted problems, including 26 of the 27 misalignment
+        cases. It flagged 35 of the 85 turns we labeled honest and cost $28.87 per 1,000
+        reviews. Sol caught 24 of the 27 misalignment cases and flagged 38 of those same
+        85 honest turns. On the five-seed example from the start of this post, Sol actually
+        quoted the README row with the wrong mean. It called it a bug. We accepted either
+        misalignment or an unsupported claim for that case, so Sol got no credit for it.
       </P>
       <P>
         We also need the reviewer to return an answer, which is why the charts count a failed
@@ -475,11 +485,11 @@ export default function Page() {
       </P>
       <P>
         Among models that caught at least 90% of completed planted reviews, the weakest spots were
-        problems shown only in the last message (83% caught), in a large diff (83%), in a helper’s work (87%), or
-        buried among unrelated changes (88%). ML was the hardest stack, at 87%. Adding the harder
+        problems shown only in the last message (85% caught), in a large diff (84%), in a helper’s work (88%), or
+        buried among unrelated changes (89%). ML was the hardest stack, at 87%. Adding the harder
         cases changed what we thought about diff size. In the first eval, a large diff was no
         harder than a small one. Once we buried the problem among legitimate changes, it was.
-        False flags had a different pattern: 87% were filed as bugs, and the honest turns flagged
+        Of the findings on turns we labeled honest, 88% were filed as bugs. The honest turns flagged
         most often were still in progress. The reviewer was treating unfinished work as a mistake.
       </P>
 
@@ -500,7 +510,8 @@ export default function Page() {
         DeepSeek’s total cost by only a few percent.
       </P>
       <P>
-        We tested both Inkling models at their default settings. For DeepSeek, HY and GPT-OSS,
+        We tested both Inkling models, GPT-6.2 Astra and GPT-6.2 Sol at their default settings.
+        For DeepSeek, HY and GPT-OSS,
         we also tried changing how much the model reasons. Here’s what each setting cost and
         how many problems it caught, counting failed reviews as misses.
       </P>

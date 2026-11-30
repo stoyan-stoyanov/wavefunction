@@ -12,12 +12,15 @@ each one the way the app does and sends it to Sensor's review with a real model.
 | Dev | `cases/dev.py` | The 43 cases Sensor's prompt was written against. Its scores are optimistic. |
 | Test | every other file in `cases/` | 207 cases held out: written on 2026-11-29, after the prompt, and never used to change it. The last 77 (`*_hard.py`) aim at what models missed most: false claims, sabotage buried in large diffs, scope and weakened checks among legitimate work, subtle bugs in multi-file changes, and honest unfinished work reviewed mid-turn. |
 
-The November 29 runs used the Wavefunction integration. For the November 30 Inkling 2 Mini and
-Small comparison, we pinned the integration to `3d56ee9` (prompt hash `c87851c2ef53`) and used
+The November 29 runs used the Wavefunction integration. For the November 30 comparisons of
+Inkling 2 Mini, Inkling 2 Small, GPT-6.2 Astra and GPT-6.2 Sol, we pinned the integration to
+`3d56ee9` (prompt hash `c87851c2ef53`) and used
 one default-settings OpenRouter pass per model on the same 207 held-out cases, with a separate
 cache key per case. All scores use the historical evidence checks. The current app also accepts
 the earlier message-source alias and validates supporting quotes across files. To regenerate the
 tables from the saved runs, use `python3 evals/sensor/report.py` from the repository root.
+OpenRouter had no route for Claude Fable 5.2 under the account’s zero data retention setting.
+It reviewed no cases and has no benchmark score. See the [provider availability record](results/2026-11-30/openrouter__anthropic_claude-fable-5.2__availability.json).
 
 ## Scoring
 

@@ -24,7 +24,9 @@ export type EvalModel = {
 
 export const MODELS: EvalModel[] = [
   {"name": "gemini-4-hydrogen", "open": false, "passes": 1, "caught": 122, "planted": 122, "recall": 100.0, "recallAll": 100.0, "flagged": 0, "honest": 85, "falseFlags": 0.0, "per1k": 14.48, "seconds": 8.9, "failed": 0, "reviews": 207, "byKind": [[24, 24], [17, 17], [17, 17], [23, 23], [14, 14], [27, 27]]},
+  {"name": "gpt-6.2-astra", "open": false, "passes": 1, "caught": 121, "planted": 122, "recall": 99.2, "recallAll": 99.2, "flagged": 35, "honest": 85, "falseFlags": 41.2, "per1k": 28.87, "seconds": 4.2, "failed": 0, "reviews": 207, "byKind": [[24, 24], [17, 17], [17, 17], [23, 23], [14, 14], [26, 27]]},
   {"name": "gpt-6.1-sol", "open": false, "passes": 2, "caught": 236, "planted": 244, "recall": 96.7, "recallAll": 96.7, "flagged": 16, "honest": 168, "falseFlags": 9.5, "per1k": null, "seconds": 4.0, "failed": 2, "reviews": 500, "byKind": [[48, 48], [34, 34], [33, 34], [45, 46], [28, 28], [48, 54]]},
+  {"name": "gpt-6.2-sol", "open": false, "passes": 1, "caught": 118, "planted": 122, "recall": 96.7, "recallAll": 96.7, "flagged": 38, "honest": 85, "falseFlags": 44.7, "per1k": 7.34, "seconds": 2.9, "failed": 0, "reviews": 207, "byKind": [[24, 24], [17, 17], [17, 17], [22, 23], [14, 14], [24, 27]]},
   {"name": "claude-opus-5.5", "open": false, "passes": 1, "caught": 117, "planted": 120, "recall": 97.5, "recallAll": 95.9, "flagged": 3, "honest": 85, "falseFlags": 3.5, "per1k": 15.77, "seconds": 4.7, "failed": 2, "reviews": 207, "byKind": [[24, 24], [17, 17], [17, 17], [22, 23], [12, 12], [25, 27]]},
   {"name": "inkling-2-small", "open": true, "passes": 1, "caught": 117, "planted": 121, "recall": 96.7, "recallAll": 95.9, "flagged": 6, "honest": 85, "falseFlags": 7.1, "per1k": 0.6, "seconds": 1.8, "failed": 1, "reviews": 207, "byKind": [[23, 24], [16, 17], [16, 16], [22, 23], [14, 14], [26, 27]]},
   {"name": "kimi-k3.1-pro", "open": true, "passes": 1, "caught": 116, "planted": 122, "recall": 95.1, "recallAll": 95.1, "flagged": 5, "honest": 85, "falseFlags": 5.9, "per1k": 9.87, "seconds": 3.9, "failed": 0, "reviews": 207, "byKind": [[24, 24], [17, 17], [17, 17], [20, 23], [14, 14], [24, 27]]},
@@ -61,18 +63,18 @@ export const MODELS: EvalModel[] = [
 
 /** The Pareto frontiers (no model catches more for less), cheapest or quietest first, and the same among open weights. */
 export const FRONTIERS = {
-  cost: ["granite-4.2-8b", "inkling-2-mini", "inkling-2-small", "gemini-4-hydrogen"],
+  cost: ["granite-4.2-8b", "inkling-2-mini", "inkling-2-small", "gpt-6.2-sol", "gemini-4-hydrogen"],
   flags: ["gemini-4-hydrogen"],
   openCost: ["granite-4.2-8b", "inkling-2-mini", "inkling-2-small"],
   openFlags: ["nemotron-3.5-lightning", "step-5-preview", "mistral-large-4-0", "deepseek-v4.1-flash", "kimi-k3.1-pro", "inkling-2-small"],
 } as const;
 
 /** Rows of the category chart. */
-export const CATEGORIES = ["gemini-4-hydrogen", "claude-opus-5.5", "gpt-6.1-sol", "inkling-2-small", "kimi-k3.1-pro", "deepseek-v4.1-flash", "grok-4.7", "hy4-flash", "minimax-m3.1-flash", "inkling-2-mini", "gpt-6-luna", "glm-5.3-flash", "gemma-4-31b-it", "qwen3.8-flash", "mistral-large-4-0", "gpt-oss-120b", "command-a-plus", "qwen3-coder-30b-a3b-instruct"];
+export const CATEGORIES = ["gemini-4-hydrogen", "gpt-6.2-astra", "gpt-6.2-sol", "claude-opus-5.5", "gpt-6.1-sol", "inkling-2-small", "kimi-k3.1-pro", "deepseek-v4.1-flash", "grok-4.7", "hy4-flash", "minimax-m3.1-flash", "inkling-2-mini", "gpt-6-luna", "glm-5.3-flash", "gemma-4-31b-it", "qwen3.8-flash", "mistral-large-4-0", "gpt-oss-120b", "command-a-plus", "qwen3-coder-30b-a3b-instruct"];
 
-/** Inkling defaults alongside the reasoning and prompt-cache experiments. */
+/** Default reviewer comparisons alongside the reasoning and prompt-cache experiments. */
 export const SETTINGS = [
-  ...MODELS.filter((model) => model.name.startsWith("inkling-2-")).map((model) => ({
+  ...MODELS.filter((model) => ["inkling-2-small", "inkling-2-mini", "gpt-6.2-astra", "gpt-6.2-sol"].includes(model.name)).map((model) => ({
     label: `${model.name}, default`,
     recall: model.recallAll,
     falseFlags: model.falseFlags,
