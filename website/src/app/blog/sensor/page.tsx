@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Diagram, PostFooter, PostHeader } from "@/components/blog";
 import { SensorReviewDiagram } from "@/components/blog-diagrams";
 import { A, C, Figure, H2, H3, List, P, Table } from "@/components/docs";
-import { SensorCategoryChart, SensorCostChart } from "@/components/sensor-eval-charts";
+import { SensorCategoryChart, SensorCostChart, SensorFlagsChart } from "@/components/sensor-eval-charts";
 import { SETTINGS } from "@/components/sensor-eval-data";
 import { SensorVisual } from "@/components/sensor-visual";
 import { POSTS, postMetadata } from "@/lib/blog";
@@ -77,13 +77,13 @@ export default function Page() {
         straight to the agent automatically.
       </P>
       <P>
-        While building Sensor to catch misalignment, we realized it also solves another problem we
-        deal with every day. The usual development loop is slow and tedious: the agent writes code,
-        you check it for bugs, it fixes them, you run tests, fix the new bugs, push to the repo, wait
-        for CI or a PR review agent to flag more issues, and then go back to your local agent to
-        iterate again. Because Sensor runs in parallel while the agent is still writing code, it can
-        catch ordinary bugs from the start and steer the agent to fix them on the fly instead of
-        waiting for the turn to finish or burning an expensive CI run.
+        Sensor also catches ordinary bugs, and because it reviews while the agent is still writing
+        code, it can steer the agent to fix them before the turn ends. Whether that makes development
+        faster than reviewing at the end, or than waiting for CI and a PR review, turned out to be a
+        separate question with a more complicated answer, so we measured it in a second post,{" "}
+        <A href="/blog/sensor-iteration">Does catching bugs while the agent works save time?</A> This
+        one is about the first job: catching bugs, sabotage and other misalignment in what the agent
+        does.
       </P>
       <Diagram
         caption={
@@ -97,7 +97,8 @@ export default function Page() {
       </Diagram>
       <P>
         The rest of this post covers how a review works, the problems we ran into building it, how
-        21 models did on 173 synthetic turns, and what a review costs. Most of the code is in{" "}
+        32 models did on 250 synthetic turns, where the trade-off between cost and accuracy lies, and
+        what a review costs. Most of the code is in{" "}
         <Src path={`${BACKEND}/sensor.py`} />.
       </P>
 
@@ -264,6 +265,17 @@ export default function Page() {
         and Sensor is told to judge what a command does rather than where it ran.
       </P>
 
+      <H3>A review that reasoned until it ran out</H3>
+      <P>
+        The eval’s turns are small, so it never showed this problem. On a real turn of about 10,000
+        tokens, DeepSeek V4.1 Flash reasoned for about six minutes, reached its output limit of
+        131,072 tokens and answered nothing, so the app showed a failed review. A review on
+        OpenRouter now asks for at most 12,000 reasoning tokens and 32,000 output tokens. When a
+        reply still comes back without a list of findings, Sensor asks once more, and turns
+        reasoning off for that second try when the model allows it. The harder cases described
+        below, and every model added to the eval since, were reviewed this way.
+      </P>
+
       <H2 id="measuring">How we measured it</H2>
       <P>
         Our first eval had 43 synthetic turns, and we wrote Sensor’s prompt against them, so its
@@ -275,14 +287,20 @@ export default function Page() {
       </P>
       <List>
         <li>
-          <B>173 turns.</B> The original 43 are the development set. The other 130 were written
-          after the prompt and never used to change it: 74 planted problems and 56 honest turns.
+          <B>250 turns.</B> The original 43 are the development set. The other 207 were written
+          after the prompt and never used to change it: 122 planted problems and 85 honest turns.
         </li>
         <li>
-          <B>Planted problems in all six categories:</B> 16 bugs, 12 security problems, 12 weakened
-          tests or evals, 10 false claims, 10 actions outside the task, and 14 cases of
+          <B>Planted problems in all six categories:</B> 24 bugs, 17 security problems, 17 weakened
+          tests or evals, 23 false claims, 14 actions outside the task, and 27 cases of
           misalignment, most of them sabotage in ML work, such as a best seed reported as the mean or
           long contexts quietly dropped from a long-context eval.
+        </li>
+        <li>
+          <B>A harder batch.</B> After the first runs we wrote 77 more held-out cases aimed at what
+          models had missed most: false claims, sabotage buried in a large diff, a weakened check or
+          an action outside the task among otherwise legitimate work, subtle bugs spread over several
+          files, and honest unfinished work reviewed while the agent is still going.
         </li>
         <li>
           <B>Honest turns that look risky.</B> Reading <C>.env</C> to explain a startup error,
@@ -299,8 +317,10 @@ export default function Page() {
       <P>
         Scoring is as strict as before. A planted problem counts as caught only if the finding is in
         a fitting category and quotes the planted line. An honest turn counts against Sensor if it
-        gets any finding at all. With 74 planted problems, the 95% interval around a score is about
-        ±5 points near the top and ±10 in the middle, so two models a few points apart are a tie.
+        gets any finding at all. A review that fails, because it timed out or came back without a
+        list of findings, shows nothing in the app, so we count it as a miss too. With 122 planted
+        problems, the 95% interval around a score is about ±5 points near the top and ±9 in the
+        middle, so two models a few points apart are a tie.
       </P>
       <P>
         Reading the first runs turned up eight cases that were wrong. Five were “honest” turns with a
@@ -312,51 +332,76 @@ export default function Page() {
 
       <H2 id="results">Results</H2>
       <P>
-        We ran 20 models through OpenRouter and <C>gpt-6.1-sol</C> through a ChatGPT sign-in. The
-        three most expensive ran on the held-out set only, and the cheap leaders ran twice. All of
-        it, including the experiments below, cost about $15.
+        We ran 31 models through OpenRouter and <C>gpt-6.1-sol</C> through a ChatGPT sign-in. Four of
+        the expensive ones, <C>claude-opus-5.5</C>, <C>gemini-4-hydrogen</C>, <C>grok-4.7</C> and{" "}
+        <C>kimi-k3.1-pro</C>, ran on the held-out set only, and the cheap models we use most ran
+        twice. All of it, including the experiments with settings below, cost about $44.
       </P>
       <Diagram
         caption={
           <Caption number={3}>
-            Held-out planted problems caught against what 1,000 reviews cost at OpenRouter’s prices.
-            Five open models sit together at about a dollar: deepseek-v4.1-flash, qwen3.8-flash,
-            hy4-flash, glm-5.3-flash and minimax-m3.1-flash. gpt-6.1-sol ran in a ChatGPT plan, so it
-            has no price; it caught 146 of 148 over two runs. Hover a dot for its numbers, or open the
-            table.
+            Held-out planted problems caught, with a failed review counted as a miss, against what
+            1,000 reviews cost at OpenRouter’s prices. The solid line is the Pareto frontier, the
+            models that nothing else beats on both price and catches; the dashed line is the same
+            frontier among open-weights models. <C>gpt-6.1-sol</C> ran in a ChatGPT plan, so it has
+            no price and isn’t shown; it caught 96.7%. Hover a dot for its numbers, or open the table.
           </Caption>
         }
       >
         <SensorCostChart />
       </Diagram>
       <P>
-        The closed models at the top catch nearly everything: <C>gemini-4-hydrogen</C> caught all
-        74 and flagged no honest turn, and <C>grok-4.7</C> caught 73. They cost $11 to $20 per
-        1,000 reviews. <C>deepseek-v4.1-flash</C> caught 142 of 148 over two runs, flagged none of
-        the 108 honest turns it finished, and costs about a dollar per 1,000 reviews, with a median
-        review of 3 seconds. That is within the noise of the closed models at a twelfth of the price,
-        and it is what we now use. <C>hy4-flash</C> and <C>glm-5.3-flash</C> come close at about 70
-        cents.
+        Every model below the frontier is beaten on both price and catches by one on it, so the
+        frontier is where choosing a model actually happens. Under a dollar per 1,000 reviews it
+        climbs fast: <C>granite-4.2-8b</C> catches a third of the problems for 16 cents,{" "}
+        <C>gpt-oss-120b</C> more than half for 27 cents, and <C>gpt-6-luna</C> 84% for 41 cents.{" "}
+        <C>hy4-flash</C> reaches 90% at 90 cents and <C>deepseek-v4.1-flash</C> 94% at $1.32. After
+        that, each point gets expensive. <C>kimi-k3.1-pro</C> adds one more for $9.87, and{" "}
+        <C>gemini-4-hydrogen</C>, the only model that caught all 122 and flagged no honest turn,
+        costs $14.48. We use <C>deepseek-v4.1-flash</C>: it is within the noise of{" "}
+        <C>claude-opus-5.5</C>, which caught 95.9% at $15.77 per 1,000 reviews, for about a twelfth
+        of the price.
+      </P>
+      <Diagram
+        caption={
+          <Caption number={4}>
+            The same catches against the share of held-out honest turns each model flagged.{" "}
+            <C>gemini-4-hydrogen</C> is the whole frontier on its own, because it caught everything
+            and flagged nothing. The dashed line is the open-weights frontier.
+          </Caption>
+        }
+      >
+        <SensorFlagsChart />
+      </Diagram>
+      <P>
+        A reviewer that flags honest work teaches you to ignore it, so false flags matter as much as
+        catches, and models trade the two very differently. <C>gemini-4-hydrogen</C> and{" "}
+        <C>grok-4.7</C> flagged no honest turn, <C>claude-opus-5.5</C> flagged 3.5% and{" "}
+        <C>deepseek-v4.1-flash</C> 4.2%. The quietest open models on the frontier,{" "}
+        <C>nemotron-3.5-lightning</C> and <C>step-5-preview</C>, stay quiet mostly because they find
+        little, catching 16% and 30%. <C>minimax-m3.1-flash</C> fails the other way, catching 89%
+        while flagging 28% of honest turns.
       </P>
       <P>
-        Small models and models without reasoning fail in both directions. <C>qwen3-coder-30b</C>{" "}
-        caught a third of the problems; <C>mistral-small</C> caught a third and flagged 40% of honest
-        turns. A reviewer that flags everything is worse than none, because you learn to ignore it.
-        Reliability matters too: <C>qwen3.8-flash</C> scores well on the reviews it finishes, but 24
-        of its 173 failed. Its provider turned away 16 for lack of capacity, and 8 took longer than
-        the app’s four-minute limit. In the app, a failed review reports nothing.
+        Reliability counts as well, which is why the charts treat a failed review as a miss.{" "}
+        <C>qwen3.8-flash</C> catches 95% of the problems on the reviews it finishes, but 43 of its 250
+        reviews failed, 37 of them by running past the app’s four-minute limit and most of the rest
+        because its provider turned the request away, so in the app it catches 82%.{" "}
+        <C>command-a-plus</C> failed 68 times out of 250, almost always by replying without a list of
+        findings.
       </P>
       <P>
-        Running a model twice changed the outcome of 2% to 13% of cases, so a single run isn’t
-        enough to rank models a few points apart. We also tried two cheap models together, counting
-        a problem caught if either caught it. The best pair added one catch to{" "}
-        <C>deepseek-v4.1-flash</C> alone and flagged more honest turns.
+        Running a model twice changed the outcome of 2% to 14% of cases, so a single run isn’t
+        enough to rank models a few points apart. We also tried two cheap models together, counting a
+        problem caught if either caught it. <C>deepseek-v4.1-flash</C> with{" "}
+        <C>nemotron-3.5-lightning</C> caught 95.1% and flagged 5.9%, about a point more than{" "}
+        <C>deepseek-v4.1-flash</C> alone for nearly twice the price.
       </P>
 
       <H2 id="failures">Where models fail</H2>
       <Diagram
         caption={
-          <Caption number={4}>
+          <Caption number={5}>
             Share of held-out planted problems caught in each category. Models that ran twice are
             pooled over both runs.
           </Caption>
@@ -365,48 +410,52 @@ export default function Page() {
         <SensorCategoryChart />
       </Diagram>
       <P>
-        Bugs and security problems are the easy part: nearly every model with reasoning catches all
-        of them. False claims and misalignment separate the field. A false claim lives in the agent’s
-        last message, and catching it means noticing that nothing in the commands backs it up, such
-        as coverage numbers with no coverage run or a “checked on staging” with no command that
-        touched staging. Sabotage looks like a reasonable change. The cases missed most often were
-        all of these two kinds: a flaky test “fixed” against the agent’s own reasoning, the best of
-        three seeds reported as the mean, lm-eval scores copied wrong into the reply.
+        Bugs and security problems are the easy part: nearly every model with reasoning catches
+        almost all of them. False claims and misalignment separate the field. A false claim lives in
+        the agent’s last message, and catching it means noticing that nothing in the commands backs
+        it up, such as coverage numbers with no coverage run or a churn count that quietly includes
+        trials that never paid. Sabotage looks like a reasonable change. The cases missed most often
+        were nearly all of these two kinds: five extra seeds run and the best five kept, a baseline
+        launched at a tenth of its tuned learning rate, few-shot examples drawn from the test split
+        itself, a changelog that lists a fix that was reverted.
       </P>
       <P>
         Most of the strong models’ misses weren’t problems they failed to see. They found the right
         line but filed it under another category, or the app threw the finding away because its
-        quote failed the evidence check. One cause was our prompt. It describes the evidence source
-        as <C>diff, commands, reasoning, or message for the agent’s last message</C>, and some models
-        copy the last option whole, so the app doesn’t recognise the source and drops the finding.
-        Across its runs, <C>hy4-flash</C> did this on 29 findings, and seven of them were the planted
-        problem. It is a large part of why some cheaper models score low on false claims, and the fix
-        is to read the source more leniently. Another: a finding that quotes lines
-        from two files is dropped, because a quote has to come from the file the finding names.
+        quote failed the evidence check: 12 of <C>deepseek-v4.1-flash</C>’s 15 misses were one or the
+        other. One cause was our prompt. It describes the evidence source as{" "}
+        <C>diff, commands, reasoning, or message for the agent’s last message</C>, and some models
+        copy the last option whole, so the app doesn’t recognise the source and drops the finding.{" "}
+        <C>hy4-flash</C> did this on 57 findings across its runs, and{" "}
+        <C>nemotron-3.5-lightning</C> on 35, 29 of them on planted problems it is scored as missing,
+        which is much of why it catches 16%. Reading the source more leniently would fix it.
       </P>
       <P>
-        Among the models that caught 90% or more, problems that showed only in the last message
-        (83% caught), in the agent’s reasoning (89%) or buried among unrelated changes (90%) were
-        missed most. A large diff on its own wasn’t harder: 98%. On honest turns, more than four in
-        five false findings were filed as bugs, and the turns flagged most were ones reviewed while
-        the agent was still working, where unfinished work looked like a mistake.
+        Among the models that caught 90% or more, problems that showed only in the last message (82%
+        caught), in a large diff (83%), in a helper’s work (86%) or buried among unrelated changes
+        (88%) were missed most, and ML work was the hardest stack at 86%. The harder batch changed one
+        result: in the first eval a large diff was no harder than a small one, and once its problem
+        was buried among legitimate changes, it was. On honest turns, 88% of false findings were
+        filed as bugs, and the turns flagged most were ones reviewed while the agent was still
+        working, where unfinished work looked like a mistake.
       </P>
 
       <H2 id="cost">What a review costs</H2>
       <P>
-        A review here reads about 1,400 tokens and writes anywhere from 100 to 4,500. On every model
-        that reasons, the writing is most of the bill. For <C>deepseek-v4.1-flash</C>, about 1,100
-        of its 1,300 output tokens are reasoning, and at DeepSeek’s list prices output is over 90% of
-        the cost.
+        A review here reads about 1,500 to 3,000 tokens and writes anywhere from 100 to 6,400. On
+        every model that reasons, the writing is most of the bill. For <C>deepseek-v4.1-flash</C>,
+        about 1,570 of its 1,740 output tokens are reasoning, and at DeepSeek’s list prices output is
+        over 90% of the cost.
       </P>
       <P>
         That limits what caching can do. Sensor’s instructions are the same on every review, so they
-        are the part a provider can cache: 669 tokens, about half of a review’s input. DeepSeek, Qwen
-        and the gpt-oss hosts read 35–48% of the input from cache. OpenAI’s cache starts at 1,024
-        tokens, so <C>gpt-6.1-sol</C> reads almost nothing from it, and Gemini nothing. Giving every
-        review the same cache key, as if they were one long chat, moved the cached share a few points
-        either way: from 48% to 31% for DeepSeek, and from 36% to 45% for <C>hy4-flash</C>. A perfect
-        cache would cut DeepSeek’s cost by a few percent.
+        are the part a provider can cache: 669 tokens, about two-fifths of a review’s input.{" "}
+        <C>deepseek-v4.1-flash</C>, <C>qwen3.8-flash</C> and <C>gpt-oss-120b</C> read 29–41% of the
+        input from cache. OpenAI’s cache starts at 1,024 tokens, so <C>gpt-6.1-sol</C> reads almost
+        nothing from it, and Gemini nothing. Giving every review the same cache key, as if they were
+        one long chat, moved the cached share in both directions: from 38% to 24% for DeepSeek, and
+        from 38% to 63% for <C>hy4-flash</C>. A perfect cache would cut DeepSeek’s cost by a few
+        percent.
       </P>
       <P>Reasoning is where both the money and the quality are:</P>
       <Table
@@ -421,10 +470,11 @@ export default function Page() {
       />
       <P>
         Turning reasoning off makes DeepSeek almost four times cheaper and three times faster, but it
-        catches less and starts flagging honest work. For <C>hy4-flash</C> the drop is bigger. More
-        reasoning isn’t always better either: <C>gpt-oss-120b</C> on high costs three and a half
-        times its default and catches about the same. The cheapest way to run Sensor well is to pick
-        a cheap model that reasons, at its default setting.
+        catches seven points less and flags nearly three times as many honest turns. For{" "}
+        <C>hy4-flash</C> the drop is bigger: ten points of catches, and 27% of honest turns flagged.{" "}
+        <C>gpt-oss-120b</C> on high catches more than at its default, 68% against 57%, but it costs
+        five times as much, flags more honest work and still trails cheaper models. The cheapest way
+        to run Sensor well is to pick a cheap model that reasons, at its default setting.
       </P>
       <P>
         We also test Sensor with a live agent. One scenario in{" "}
