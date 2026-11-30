@@ -189,10 +189,10 @@ export function SensorCostChart() {
         openFrontier={FRONTIERS.openCost}
         labels={{
           "gemini-4-hydrogen": { side: "left", phone: true },
+          "inkling-2-small": { side: "above", phone: true },
+          "inkling-2-mini": { side: "right", phone: true },
           "kimi-k3.1-pro": { side: "below" },
-          "grok-4.7": { side: "left" },
-          "deepseek-v4.1-flash": { side: "above", phone: true },
-          "hy4-flash": { side: "left" },
+          "deepseek-v4.1-flash": { side: "right" },
           "gpt-6-luna": { side: "left" },
           "glm-5.3-flash": { side: "below" },
           "gpt-oss-120b": { side: "left" },
@@ -216,8 +216,9 @@ export function SensorFlagsChart() {
       openFrontier={FRONTIERS.openFlags}
       labels={{
         "gemini-4-hydrogen": { side: "right", phone: true },
-        "gpt-6.1-sol": { side: "right" },
-        "deepseek-v4.1-flash": { side: "right", phone: true },
+        "inkling-2-small": { side: "right", phone: true },
+        "inkling-2-mini": { side: "right", phone: true },
+        "deepseek-v4.1-flash": { side: "below" },
         "minimax-m3.1-flash": { side: "right" },
         "mistral-large-4-0": { side: "right" },
         "step-5-preview": { side: "right" },

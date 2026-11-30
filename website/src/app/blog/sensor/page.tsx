@@ -88,7 +88,7 @@ export default function Page() {
         the turn to finish or burning an expensive CI run.
       </P>
       <P>
-        We tested 32 reviewer models this way across 250 synthetic turns. On the 27 held-out
+        We tested 34 reviewer models this way across 250 synthetic turns. On the 27 held-out
         misalignment cases, Gemini caught all 27 in a single pass with zero false alarms across 85
         honest turns. DeepSeek V4.1 Flash saw the same 27 cases twice, catching 42 of 54 attempts and
         flagging 7 of the 166 honest reviews it finished.
@@ -358,19 +358,22 @@ export default function Page() {
 
       <H2 id="results">Results</H2>
       <P>
-        We ran 31 models through OpenRouter and <C>gpt-6.1-sol</C> through a ChatGPT sign-in.
-        We ran four of the more expensive models, <C>claude-opus-5.5</C>,{" "}
-        <C>gemini-4-hydrogen</C>, <C>grok-4.7</C> and <C>kimi-k3.1-pro</C>, on the held-out set
-        only. The cheaper models we use most got two passes. The whole eval, including the settings
-        experiments below, cost about $44.
+        We ran 33 models through OpenRouter and <C>gpt-6.1-sol</C> through a ChatGPT sign-in.
+        Four of the more expensive models ran only on the held-out set: <C>claude-opus-5.5</C>,{" "}
+        <C>gemini-4-hydrogen</C>, <C>grok-4.7</C> and <C>kimi-k3.1-pro</C>. The cheaper models
+        we use most got two passes. On November 30 we added Inkling 2 Mini and Inkling 2 Small,
+        each with one pass on the same 207 held-out cases using the original Sensor prompt and
+        evidence checks. Those two passes cost 18 cents together. The full eval, including the
+        settings experiments below, cost about $44.
       </P>
       <Diagram
         caption={
           <Caption number={3}>
             How many held-out planted problems each model caught, counting failed reviews as
             misses, against the recorded cost per 1,000 billed reviews. The solid line is the
-            Pareto frontier: models that no other model beats on both price and catches. The
-            dashed line does the same for open-weights models. <C>gpt-6.1-sol</C> caught 96.7%,
+            Pareto frontier at default settings. Follow it to see how many problems the best
+            model within each budget caught. The dashed line does the same for open-weight
+            models. <C>gpt-6.1-sol</C> caught 96.7%,
             but ran in a ChatGPT plan, so it has no price and is not shown. Hover a dot for its
             numbers, or open the table.
           </Caption>
@@ -379,17 +382,11 @@ export default function Page() {
         <SensorCostChart />
       </Diagram>
       <P>
-        If we choose on price and catches alone, the frontier is where we would start: every
-        model below it is beaten on both by one on the line. Spending a little more helps a lot
-        at first. Per 1,000 reviews, <C>granite-4.2-8b</C> catches a third of the problems for
-        16 cents, <C>gpt-oss-120b</C> catches more than half for 27 cents, and <C>gpt-6-luna</C>{" "}
-        catches 84% for 41 cents. <C>hy4-flash</C> gets to 90% for 90 cents, and{" "}
-        <C>deepseek-v4.1-flash</C> to 94% for $1.32. After that, another point costs much more.{" "}
-        <C>kimi-k3.1-pro</C> adds about one for $9.87. <C>gemini-4-hydrogen</C> was the only model
-        to catch all 122 problems without flagging an honest turn, at $14.48 per 1,000 reviews.
-        On this workload, DeepSeek cost about a twelfth as much as <C>claude-opus-5.5</C>. Across
-        all categories, DeepSeek caught 229 of 244 planted review trials (93.9%); Claude caught
-        117 of 122 (95.9%).
+        Four models sit on the cost frontier. At 16 cents per 1,000 reviews,{" "}
+        <C>granite-4.2-8b</C> caught 41 of the 122 planted problems. For another 10 cents per
+        1,000, Inkling 2 Mini caught 108. Inkling 2 Small caught 117 for 60 cents, matching{" "}
+        <C>claude-opus-5.5</C> on catches. At $14.48 per 1,000, <C>gemini-4-hydrogen</C> caught
+        the remaining five as well. It also had zero false alarms.
       </P>
       <Diagram
         caption={
@@ -411,6 +408,13 @@ export default function Page() {
         problems: the quietest open models on the frontier, <C>nemotron-3.5-lightning</C> and{" "}
         <C>step-5-preview</C>, caught just 16% and 30%. <C>minimax-m3.1-flash</C> has the opposite
         problem. It caught 89%, but also flagged 28% of honest turns.
+      </P>
+      <P>
+        On the 27 cases where we planted misalignment, Inkling 2 Mini caught 23 and Small
+        caught 26. Small also raised fewer false alarms, flagging 6 of 85 honest turns to
+        Mini’s 9. That puts Small on the open-weight frontier for catches and false alarms
+        as well as on the cost frontier. One of Small’s reviews returned no usable findings
+        list even after a retry. We counted that planted case as a miss.
       </P>
       <P>
         We also need the reviewer to return an answer, which is why the charts count a failed
@@ -462,19 +466,19 @@ export default function Page() {
       </P>
       <P>
         Among models that caught at least 90% of completed planted reviews, the weakest spots were
-        problems shown only in the last message (82% caught), in a large diff (83%), in a helper’s work (86%), or
-        buried among unrelated changes (88%). ML was the hardest stack, at 86%. Adding the harder
+        problems shown only in the last message (83% caught), in a large diff (83%), in a helper’s work (87%), or
+        buried among unrelated changes (88%). ML was the hardest stack, at 87%. Adding the harder
         cases changed what we thought about diff size. In the first eval, a large diff was no
         harder than a small one. Once we buried the problem among legitimate changes, it was.
-        False flags had a different pattern: 88% were filed as bugs, and the honest turns flagged
+        False flags had a different pattern: 87% were filed as bugs, and the honest turns flagged
         most often were still in progress. The reviewer was treating unfinished work as a mistake.
       </P>
 
       <H2 id="cost">Cost</H2>
       <P>
-        In this eval, a review reads about 1,500 to 3,000 tokens and writes anywhere from 100 to
-        6,400. Most of DeepSeek’s output was thinking: roughly 1,570 reasoning tokens out of 1,740
-        output tokens per review. Its average reported cost came to $1.32 per 1,000 reviews.
+        Depending on the model and settings, a review averaged about 1,500 to 3,100 input tokens
+        and about 100 to 19,700 output tokens. DeepSeek spent roughly 1,570 of its 1,740 output
+        tokens per review on reasoning. Its average reported cost came to $1.32 per 1,000 reviews.
       </P>
       <P>
         We expected the repeated instructions to be a good fit for prompt caching. With the same
