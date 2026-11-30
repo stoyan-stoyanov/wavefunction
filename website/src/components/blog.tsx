@@ -5,7 +5,7 @@ import { formatDate } from "@/lib/blog";
 // The parts of a blog post that the docs don't have. Paragraphs, lists, code and notes come from
 // components/docs.tsx, so a post reads like the guides.
 
-export function PostHeader({ title, dek, date, readTime }: { title: string; dek: string; date: string; readTime: string }) {
+export function PostHeader({ title, dek, date, readTime }: { title: string; dek?: string; date: string; readTime: string }) {
   return (
     <header className="border-b border-text/10 pb-8">
       <p className="text-sm text-faint">
@@ -17,7 +17,7 @@ export function PostHeader({ title, dek, date, readTime }: { title: string; dek:
       <h1 className="mt-4 text-balance text-[clamp(2.1rem,5vw,3.1rem)] font-semibold leading-[1.08] tracking-[-0.04em]">
         {title}
       </h1>
-      <p className="mt-5 text-xl leading-relaxed text-soft">{dek}</p>
+      {dek && <p className="mt-5 text-xl leading-relaxed text-soft">{dek}</p>}
     </header>
   );
 }

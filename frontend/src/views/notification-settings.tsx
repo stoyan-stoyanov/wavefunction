@@ -16,6 +16,8 @@ import { words } from "@/lib/platform";
 import { SettingsRow } from "./settings-row";
 
 const system = words.system();
+const statusArea = words.statusArea();
+const statusHeading = statusArea[0].toUpperCase() + statusArea.slice(1);
 const permissionText: Record<NotificationPermission | "checking", string> = {
   checking: `Checking the ${system} notification setting…`,
   granted: `${system} allows notifications from Wavefunction. A Focus mode can still silence them.`,
@@ -109,44 +111,51 @@ export function NotificationSettings() {
           <p className="text-sm text-muted-foreground">Loading notification settings…</p>
         )
       ) : (
-        <NativeSection
-          title="Desktop notifications"
-          description="For a chat you are not looking at: you have another chat open, or another app. Helpers don't notify; their chat does when it finishes."
-        >
-          <div className="divide-y divide-border overflow-hidden rounded-xl bg-card">
-            {toggle(
-              "When a chat finishes",
-              "Its task completed or stopped with an error.",
-              "desktop",
-              permission === "unsupported",
-            )}
-            {toggle(
-              "When a chat needs you",
-              "It waits for an answer, an approval, a connection, or you on its desktop.",
-              "input",
-              !settings.desktop,
-            )}
-            {toggle("Sound", `Play the ${system} notification sound.`, "sound", !settings.desktop)}
-            {toggle(
-              "Show previews",
-              "The chat's title and the start of its reply. When off, a notification only says that a task finished or needs you.",
-              "previews",
-              !settings.desktop,
-            )}
-          </div>
-          <div className="mt-3 flex items-center justify-between gap-4">
-            <p className="text-xs leading-5 text-muted-foreground">{permissionText[permission]}</p>
-            <Button
-              variant="outline"
-              size="sm"
-              className="shrink-0"
-              disabled={!settings.desktop || permission === "unsupported" || permission === "denied"}
-              onClick={() => void test()}
-            >
-              Send test notification
-            </Button>
-          </div>
-        </NativeSection>
+        <>
+          <NativeSection
+            title="Desktop notifications"
+            description="For a chat you are not looking at: you have another chat open, or another app. Helpers don't notify; their chat does when it finishes."
+          >
+            <div className="divide-y divide-border overflow-hidden rounded-xl bg-card">
+              {toggle(
+                "When a chat finishes",
+                "Its task completed or stopped with an error.",
+                "desktop",
+                permission === "unsupported",
+              )}
+              {toggle(
+                "When a chat needs you",
+                "It waits for an answer, an approval, a connection, or you on its desktop.",
+                "input",
+                !settings.desktop,
+              )}
+              {toggle("Sound", `Play the ${system} notification sound.`, "sound", !settings.desktop)}
+              {toggle(
+                "Show previews",
+                "The chat's title and the start of its reply. When off, a notification only says that a task finished or needs you.",
+                "previews",
+                !settings.desktop,
+              )}
+            </div>
+            <div className="mt-3 flex items-center justify-between gap-4">
+              <p className="text-xs leading-5 text-muted-foreground">{permissionText[permission]}</p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="shrink-0"
+                disabled={!settings.desktop || permission === "unsupported" || permission === "denied"}
+                onClick={() => void test()}
+              >
+                Send test notification
+              </Button>
+            </div>
+          </NativeSection>
+          <NativeSection title={statusHeading}>
+            <div className="overflow-hidden rounded-xl bg-card">
+              {toggle(`Show in the ${statusArea}`, "Running and unchecked chats.", "tray")}
+            </div>
+          </NativeSection>
+        </>
       )}
     </NativeView>
   );

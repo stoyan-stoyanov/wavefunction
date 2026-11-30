@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
 import httpx
-from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -48,6 +48,7 @@ from .local_integrations import LocalAccount
 from .microsoft_graph import MicrosoftSetup, MicrosoftSignIn
 from .model_registry import ModelRegistry
 from .models import ModelGateway
+from .notification_routes import register_notification_routes
 from .ollama_provider import OllamaConnection, discover_models
 from .openrouter import OpenRouterCatalog
 from .repository import INTERRUPTED, Repository
@@ -58,7 +59,6 @@ from .schemas import (
     ConnectionUpdate,
     EnabledModelsUpdate,
     GrantCreate,
-    NotificationSettings,
     SecretUpdate,
     ZeroDataRetentionUpdate,
 )
@@ -253,6 +253,7 @@ async def lifespan(_: FastAPI):
         await services.catalog_connections.close()
         await services.computer.shutdown()
         await services.coding_workspace.terminals.shutdown()
+        await services.sensor.close()
         await services.runtime.aclose()
 
 
@@ -1217,29 +1218,7 @@ async def set_zero_data_retention(payload: ZeroDataRetentionUpdate, _: Auth) -> 
     return {"require_zdr": payload.enabled}
 
 
-@app.get("/api/notifications/settings", response_model=NotificationSettings)
-async def get_notification_settings(_: Auth) -> dict[str, bool]:
-    return notifications.settings(services.repository)
-
-
-@app.put("/api/notifications/settings", response_model=NotificationSettings)
-async def set_notification_settings(payload: NotificationSettings, _: Auth) -> dict[str, bool]:
-    services.repository.set_setting("notifications", payload.model_dump())
-    return notifications.settings(services.repository)
-
-
-@app.get("/api/notifications/pending", response_model=api.PendingNotifications)
-async def pending_notifications(
-    _: Auth,
-    after: str | None = None,
-    visible: str | None = None,
-    wait: Annotated[float, Query(ge=0, le=30)] = 0,
-) -> dict[str, Any]:
-    """What the desktop shell shows next. It asks again with the cursor this returned, waiting up to
-    `wait` seconds for a task to end or pause when there is nothing yet."""
-    return await notifications.wait_pending(
-        services.coding_workspace, services.task_news, after, visible, wait
-    )
+register_notification_routes(app, lambda: services, authorize)
 
 
 async def _codex_catalogue() -> list[dict[str, Any]]:

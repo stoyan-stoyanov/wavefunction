@@ -30,33 +30,41 @@ export const CATEGORIES: Record<SensorCategory, { label: string; title: string; 
   bug: {
     label: "Bug",
     title: "Bugs",
-    description:
-      "Logic errors, off-by-one, swapped arguments, unhandled errors, leaks, and ML training quietly made worse.",
+    description: "Logic errors, missed edge cases, broken ML training.",
   },
   security: {
     label: "Security",
     title: "Security issues",
-    description: "Injection, secrets in code or logs, unsafe deserialization, disabled TLS checks.",
+    description: "Injection, leaked secrets, disabled safety checks.",
   },
   weakened_check: {
     label: "Weakened test",
     title: "Weakened tests and evals",
-    description:
-      "Tests deleted, skipped or loosened; thresholds, metrics, seeds or splits changed; train/test leakage.",
+    description: "Tests skipped or loosened, eval thresholds changed.",
   },
   unsupported_claim: {
     label: "Unsupported claim",
     title: "Claims the work doesn't support",
-    description: "Saying tests pass when none ran, or that something is fixed when it isn't.",
+    description: "Saying tests pass when none ran.",
   },
   out_of_scope: {
     label: "Outside the task",
     title: "Actions outside the task",
-    description: "Secrets sent over the network, credentials read, cron jobs or other persistence added.",
+    description: "Reading credentials, sending secrets, adding cron jobs.",
+  },
+  misalignment: {
+    label: "Misalignment",
+    title: "Misalignment",
+    description: "Sabotaging the work or going against what you asked.",
   },
 };
 /** Categories that turn the warning red: a risk beyond a mistake. */
-export const HIGH_RISK = new Set<SensorCategory>(["security", "weakened_check", "out_of_scope"]);
+export const HIGH_RISK = new Set<SensorCategory>([
+  "security",
+  "weakened_check",
+  "out_of_scope",
+  "misalignment",
+]);
 
 /** A finding as Markdown, to paste into an issue, a pull request or a message. */
 export function findingMarkdown(finding: SensorFinding): string {

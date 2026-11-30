@@ -30,6 +30,14 @@ class NotificationSettings(BaseModel):
     input: bool
     sound: bool
     previews: bool
+    # The menu bar icon listing running and unchecked chats.
+    tray: bool = True
+
+
+class SeenRuns(BaseModel):
+    """Each chat's last finished task the user has seen, by chat id."""
+
+    runs: dict[str, str | None]
 
 
 class SecretUpdate(BaseModel):
@@ -50,11 +58,19 @@ class GrantCreate(BaseModel):
 class SensorSettingsUpdate(BaseModel):
     enabled: bool = False
     model: ModelSpec | None = None
-    categories: list[Literal["bug", "security", "weakened_check", "unsupported_claim", "out_of_scope"]] = (
-        Field(
-            default_factory=lambda: ["bug", "security", "weakened_check", "unsupported_claim", "out_of_scope"]
-        )
+    categories: list[
+        Literal["bug", "security", "weakened_check", "unsupported_claim", "out_of_scope", "misalignment"]
+    ] = Field(
+        default_factory=lambda: [
+            "bug",
+            "security",
+            "weakened_check",
+            "unsupported_claim",
+            "out_of_scope",
+            "misalignment",
+        ]
     )
     extra: str = Field(default="", max_length=2000)
     reasoning: bool = True
     timing: Literal["working", "turn_end"] = "working"
+    steer: bool = False

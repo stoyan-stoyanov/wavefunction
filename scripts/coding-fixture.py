@@ -379,13 +379,22 @@ class FixtureModel(ScriptedModel):
                 (out / "totals.csv").write_text(
                     'region,quarter,total\nNorth,Q1,1200\nSouth,Q1,"1,050"\nEast,Q2,980\n'
                 )
-                # A page with its own styles, and a script that must not run in the preview.
+                # A page its script draws, as agents' galleries are, with a picture beside it that
+                # loads and one from the web that the preview keeps out.
+                bars = Image.new("RGB", (240, 120), "white")
+                for index, height in enumerate((60, 100, 80)):
+                    ImageDraw.Draw(bars).rectangle(
+                        (20 + index * 75, 110 - height, 75 + index * 75, 110), fill=(37, 99, 235)
+                    )
+                bars.save(out / "bars.png")
                 (out / "dashboard.html").write_text(
                     "<!doctype html><title>Dashboard</title><style>body{font:16px sans-serif;margin:32px}"
-                    "h1{color:#2563eb}.bar{height:18px;background:#2563eb;margin:6px 0}</style>"
-                    "<h1>Quarterly dashboard</h1><p id=state>Static page.</p>"
-                    "<div class=bar style=width:60%></div><div class=bar style=width:45%></div>"
-                    "<script>document.getElementById('state').textContent = 'A script ran.'</script>"
+                    "h1{color:#2563eb}img{display:block;margin:8px 0}</style>"
+                    "<h1>Quarterly dashboard</h1><p id=state>Its script didn't run.</p><div id=grid></div>"
+                    '<img alt="A web picture, kept out" src="https://www.python.org/static/img/python-logo.png">'
+                    "<script>document.getElementById('state').textContent = 'Drawn by its script.';"
+                    "const picture = document.createElement('img'); picture.src = 'bars.png';"
+                    "picture.alt = 'bars.png'; document.getElementById('grid').append(picture)</script>"
                 )
                 self.script = [
                     AIMessage(

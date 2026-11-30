@@ -1020,11 +1020,32 @@ export interface paths {
         };
         /**
          * Pending Notifications
-         * @description What the desktop shell shows next. It asks again with the cursor this returned, waiting up to
-         *     `wait` seconds for a task to end or pause when there is nothing yet.
+         * @description What the desktop shell shows next. It asks again with the cursor this returned, waiting up
+         *     to `wait` seconds for news when there is nothing yet.
          */
         get: operations["pending_notifications_api_notifications_pending_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notifications/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Report Seen
+         * @description Each chat's last finished task the user has seen, which the interface keeps: the menu bar
+         *     lists the chats whose newer work they haven't.
+         */
+        put: operations["report_seen_api_notifications_seen_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2006,6 +2027,27 @@ export interface paths {
         get: operations["preview_content_api_coding_threads__thread_id__preview_content_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/threads/{thread_id}/preview/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Page
+         * @description An address the app frames an HTML page at, where its relative links reach the files
+         *     beside it: from the chat's folder, or the page's own folder outside it.
+         */
+        post: operations["preview_page_api_coding_threads__thread_id__preview_page_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3491,6 +3533,11 @@ export interface components {
             sound: boolean;
             /** Previews */
             previews: boolean;
+            /**
+             * Tray
+             * @default true
+             */
+            tray: boolean;
         };
         /** OllamaConfig */
         OllamaConfig: {
@@ -3558,6 +3605,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** PagePath */
+        PagePath: {
+            /** Path */
+            path: string;
+        };
         /** PendingNotifications */
         PendingNotifications: {
             /** Cursor */
@@ -3566,6 +3618,12 @@ export interface components {
             sound: boolean;
             /** Items */
             items: components["schemas"]["Notice"][];
+            tray: components["schemas"]["Tray"] | null;
+        };
+        /** PreviewPage */
+        PreviewPage: {
+            /** Url */
+            url: string;
         };
         /** Project */
         Project: {
@@ -3993,6 +4051,16 @@ export interface components {
             value: string;
         };
         /**
+         * SeenRuns
+         * @description Each chat's last finished task the user has seen, by chat id.
+         */
+        SeenRuns: {
+            /** Runs */
+            runs: {
+                [key: string]: string | null;
+            };
+        };
+        /**
          * SensorEvidence
          * @description What a finding is about: diff hunks of one file, or an excerpt of commands, reasoning or the
          *     agent's last message.
@@ -4026,7 +4094,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope";
+            category: "bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope" | "misalignment";
             /**
              * Severity
              * @enum {string}
@@ -4055,7 +4123,7 @@ export interface components {
             enabled: boolean;
             model: components["schemas"]["ModelChoice"] | null;
             /** Categories */
-            categories: ("bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope")[];
+            categories: ("bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope" | "misalignment")[];
             /** Extra */
             extra: string;
             /** Reasoning */
@@ -4065,6 +4133,8 @@ export interface components {
              * @enum {string}
              */
             timing: "working" | "turn_end";
+            /** Steer */
+            steer: boolean;
         };
         /** SensorSettingsUpdate */
         SensorSettingsUpdate: {
@@ -4075,7 +4145,7 @@ export interface components {
             enabled: boolean;
             model?: components["schemas"]["ModelSpec"] | null;
             /** Categories */
-            categories?: ("bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope")[];
+            categories?: ("bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope" | "misalignment")[];
             /**
              * Extra
              * @default
@@ -4092,6 +4162,11 @@ export interface components {
              * @enum {string}
              */
             timing: "working" | "turn_end";
+            /**
+             * Steer
+             * @default false
+             */
+            steer: boolean;
         };
         /** SensorState */
         SensorState: {
@@ -4543,6 +4618,27 @@ export interface components {
             name: string;
             /** Description */
             description: string;
+        };
+        /**
+         * Tray
+         * @description The chats the menu bar icon lists, newest first.
+         */
+        Tray: {
+            /** Running */
+            running: components["schemas"]["TrayChat"][];
+            /** Unchecked */
+            unchecked: components["schemas"]["TrayChat"][];
+            /** Findings */
+            findings: boolean;
+        };
+        /** TrayChat */
+        TrayChat: {
+            /** Thread Id */
+            thread_id: string;
+            /** Title */
+            title: string;
+            /** Findings */
+            findings: boolean;
         };
         /** TreeEntry */
         TreeEntry: {
@@ -6902,6 +6998,39 @@ export interface operations {
             };
         };
     };
+    report_seen_api_notifications_seen_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeenRuns"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     model_reasoning_options_api_models_reasoning_options_post: {
         parameters: {
             query?: never;
@@ -9176,6 +9305,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_page_api_coding_threads__thread_id__preview_page_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PagePath"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewPage"];
                 };
             };
             /** @description Validation Error */

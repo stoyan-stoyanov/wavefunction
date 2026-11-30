@@ -157,6 +157,12 @@ export async function requestResponse<T>(
   return result;
 }
 
+/** A backend path's full address, for what loads it without the app's token, such as a frame. */
+export async function backendAddress(path: string) {
+  if (!path.startsWith("/") || path.startsWith("//")) throw new Error("Expected a backend-relative path.");
+  return (await localConnection()).base_url + path;
+}
+
 /** A websocket to a backend path. A browser cannot set a header on a websocket, so the local
  * bearer token travels as a subprotocol beside the protocols asked for, not in the URL. */
 export async function openSocket(path: string, protocols: string[] = []): Promise<WebSocket> {

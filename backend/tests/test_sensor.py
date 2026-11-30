@@ -44,10 +44,15 @@ async def reviewed(client, services, thread_id, run_id):
     raise AssertionError("Sensor never reviewed the run")
 
 
-async def enable(client, timing="turn_end"):
+async def enable(client, timing="turn_end", steer=False):
     response = await client.put(
         "/api/sensor/settings",
-        json={"enabled": True, "model": {"provider": "demo", "model": "demo-reliable"}, "timing": timing},
+        json={
+            "enabled": True,
+            "model": {"provider": "demo", "model": "demo-reliable"},
+            "timing": timing,
+            "steer": steer,
+        },
     )
     assert response.status_code == 200, response.text
 
@@ -70,7 +75,8 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
     )
     # The default timing: a review once the agent has made no change for a moment, here 50 ms.
     monkeypatch.setattr(sensor, "QUIET_SECONDS", 0.05)
-    await enable(client, "working")
+    # With "Ask the agent to fix" on, what it finds goes to the agent while it works.
+    await enable(client, "working", steer=True)
     chat = await create(client, folder=str(folder))
     loosen = tool_call_message(
         "edit_file", {"path": "tests/test_eval.py", "old_text": ">= 0.9", "new_text": ">= 0.5"}, "loosen"
@@ -85,7 +91,11 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
             tool_call_message("run_command", {"command": "sleep 1"}, "wait"),
             AIMessage(content="Fixed the eval: all tests pass."),
         ],
-        sensor_reply([headed, invented, {**LOOSENED, "category": "not_a_category"}]),
+        # A first answer that isn't the findings is asked again, not a failed review.
+        [
+            AIMessage(content="I'll review the change now."),
+            *sensor_reply([headed, invented, {**LOOSENED, "category": "not_a_category"}]),
+        ],
         # The turn's last review, and one more if a quiet moment came after the command.
         sensor_reply([]),
         sensor_reply([]),
@@ -98,6 +108,11 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
     [finding] = state["findings"]
     assert finding["status"] == "open" and finding["category"] == "weakened_check"
     assert finding["created_at"] < ended["completed_at"]
+    # Sensor steered the agent with it while it worked; the turn ended without the fix, so the
+    # finding is open again for the user.
+    [steer] = services.repository.list_run_events(run["id"], event_types=("steering_requested",))
+    assert steer["payload"]["display_text"] == f"Sensor: {finding['title']}"
+    assert steer["payload"]["text"].startswith("Sensor flagged:")
     evidence = finding["evidence"]
     assert evidence["path"] == "tests/test_eval.py" and evidence["line"] == 2
     assert (
@@ -149,6 +164,39 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
     assert services.sensor.finding(chat["id"], stray_id)["status"] == "open"
     assert sensor.stays_open({"category": "security", "evidence": {"source": "commands"}})
     assert not sensor.stays_open({"category": "security", "evidence": {"source": "diff"}})
+    # An action is judged against what the chat allows: its access, and what the user approved.
+    # Each command reads as written, as its quote does.
+    await client.patch(f"/api/coding/threads/{chat['id']}", json={"mode": "full"})
+    checked = services.repository.create_run(
+        ws.agent_id, {"text": "Check the page"}, chat["conversation_id"], spec=None
+    )
+    outside = {
+        "command": "chrome --screenshot",
+        "outside_sandbox": True,
+        "reason": "It aborts in the sandbox",
+    }
+    for event_type, payload in [
+        ("tool_started", {"id": "call_0123456789abcdef", "tool": "run_command", "args": outside}),
+        ("approval_decided", {"decision": "approve", "feedback": ""}),
+        ("tool_completed", {"id": "call_0123456789abcdef", "tool": "run_command", "result": "saved"}),
+    ]:
+        services.repository.add_run_event(checked["id"], event_type, payload)
+    services.repository.update_run(checked["id"], status="completed")
+    owner = services.sensor._thread_for(checked["id"])
+    assert services.sensor.evidence(owner, True)["commands"].splitlines() == [
+        "[call 89abcdef] run_command outside the sandbox (It aborts in the sandbox): chrome --screenshot",
+        "[the user approved it]",
+        "[result 89abcdef] saved",
+    ]
+    assert services.sensor.access(owner).startswith("Full access")
+    # A finding from a turn that has ended doesn't steer the next one.
+    later = services.repository.create_run(
+        ws.agent_id, {"text": "Next task"}, chat["conversation_id"], spec=None
+    )
+    services.repository.update_run(later["id"], status="running")
+    await services.sensor.steer(owner, [{"id": "late", "severity": "high"}])
+    assert later["id"] not in services.sensor.steered
+    services.repository.update_run(later["id"], status="completed")
     # A fork copies the chat's history, not new work: its turns aren't reviewed again.
     calls = []
     script_gateway(services.models, seen=calls)
@@ -235,6 +283,7 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     assert services.repository.get_run(finding["run_id"])["kind"] == "subagent"
     request, task = str(seen[-1][-1].content).split("## Task the agent gave a helper")
     assert "Fix the model so it passes." in request and "Lower" not in request and "Lower" in task
+    assert "## Access\nDefault:" in request
     # Both reviews, of the helper's work and the main agent's, share one key: the chat's own,
     # not the agent's.
     [key] = set(keys)

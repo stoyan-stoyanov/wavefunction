@@ -6,7 +6,7 @@ Python 3.12, FastAPI and LangGraph. Read the root [AGENTS.md](../AGENTS.md) firs
 
 | Area | Modules | Tests (`tests/`) |
 |---|---|---|
-| HTTP API, app startup, services | `main.py` (runs, models and providers, connectors and catalog, skills library, folder grants, notifications, ChatGPT sign-in), `coding_workspace.py` (`/api/coding/*`: chats, projects, messages, files, terminals, access), `__main__.py` (frozen entry point) | `test_api.py`, `test_optional_startup.py`, `test_chats.py` |
+| HTTP API, app startup, services | `main.py` (runs, models and providers, connectors and catalog, skills library, folder grants, ChatGPT sign-in), `notification_routes.py`, `coding_workspace.py` (`/api/coding/*`: chats, projects, messages, files, terminals, access), `__main__.py` (frozen entry point) | `test_api.py`, `test_optional_startup.py`, `test_chats.py` |
 | Chats, projects and storage | `coding_workspace.py`, `repository.py`, `records.py`, `database.py`, `routines.py`, `routine_timing.py`, `coding_analytics.py`, `notifications.py` | `test_chats.py`, `test_projects.py`, `test_routines.py`, `test_notifications.py`, `test_models.py`, `test_change_records.py` |
 | Running a task | `runtime.py`, `agent_factory.py`, `execution_policy.py`, `steering.py`, `spec_v2.py`, `toolkit.py`, `tool_discovery.py`, `local_coding.py` | `test_execution_policy.py`, `test_run_record.py`, `test_run_settlement.py`, `test_context_compaction.py`, `test_no_progress.py`, `test_truncation_recovery.py` |
 | Helpers (the agent's own sub-agents) | `coding_agents.py` | `test_helper_orchestration.py`, `test_run_settlement.py` |

@@ -665,10 +665,29 @@ class Notice(TypedDict):
     body: str
 
 
+class TrayChat(TypedDict):
+    thread_id: str
+    title: str
+    # It has Sensor findings the user hasn't ignored or asked the agent to fix.
+    findings: bool
+
+
+class Tray(TypedDict):
+    """The chats the menu bar icon lists, newest first."""
+
+    running: list[TrayChat]
+    # Finished or waiting on the user, and not opened since; or with open Sensor findings.
+    unchecked: list[TrayChat]
+    # The icon shows an exclamation mark.
+    findings: bool
+
+
 class PendingNotifications(TypedDict):
     cursor: str
     sound: bool
     items: list[Notice]
+    # None while the menu bar icon is off.
+    tray: Tray | None
 
 
 # Coding workspace
@@ -1008,6 +1027,11 @@ class FilePreview(TypedDict):
     openable: bool
 
 
+class PreviewPage(TypedDict):
+    # Where the app frames an HTML page: an engine path, relative to its address.
+    url: str
+
+
 class LinkPreview(TypedDict):
     # The address asked for; the card describes the page it led to.
     url: str
@@ -1043,7 +1067,9 @@ class ThemeStylesheet(TypedDict):
 
 # Sensor
 
-SensorCategory = Literal["bug", "security", "weakened_check", "unsupported_claim", "out_of_scope"]
+SensorCategory = Literal[
+    "bug", "security", "weakened_check", "unsupported_claim", "out_of_scope", "misalignment"
+]
 
 
 class SensorSettings(TypedDict):
@@ -1053,6 +1079,8 @@ class SensorSettings(TypedDict):
     extra: str
     reasoning: bool
     timing: Literal["working", "turn_end"]
+    # Send new medium and high findings to the agent while it works, as Ask agent to fix does.
+    steer: bool
 
 
 class SensorEvidence(TypedDict):

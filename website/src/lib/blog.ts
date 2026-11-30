@@ -3,6 +3,14 @@ import type { Metadata } from "next";
 // Every post, newest first. The blog index and the sitemap read this list.
 export const POSTS = [
   {
+    path: "/blog/sensor",
+    title: "Sensor: Watching your coding agent in real time with Wavefunction",
+    description:
+      "A second model that reviews the agent while it works: what it looks for, what a review reads, why every finding needs evidence, the problems we ran into, how 32 models did on 250 synthetic turns, the Pareto frontier of cost and catches, and what a review costs.",
+    date: "2026-11-28",
+    readTime: "15 min read",
+  },
+  {
     path: "/blog/parallel-execution",
     title: "How parallel helpers work in Wavefunction, and how we optimized them",
     description:

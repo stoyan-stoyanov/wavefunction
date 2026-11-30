@@ -26,6 +26,7 @@ import { ModelMenu } from "@/components/model-menu";
 import { useModelOptions } from "@/components/model-picker";
 import { modelKey } from "@/lib/models";
 import { codingApi, isActive, type CodingThread, type GitBranches } from "./api";
+import { SensorStatus } from "./sensor";
 import { ContextIndicator } from "./context-usage";
 import { latestPause } from "./run-transcript";
 import { useCoding } from "./store";
@@ -624,17 +625,9 @@ function ComposerBody({
             </div>
           ) : null}
         </div>
+        <SensorStatus threadId={thread.id} working={Boolean(busy)} />
         {helper ? (
-          <span>
-            Ask the{" "}
-            <button
-              className="underline"
-              onClick={() => void useCoding.getState().select(thread.parent_thread_id!)}
-            >
-              parent chat
-            </button>{" "}
-            to continue this helper, or fork it.
-          </span>
+          <HelperNote parent={thread.parent_thread_id!} />
         ) : activeRun && (activeRun.status === "running" || waiting) ? (
           <label className="flex cursor-pointer items-center gap-1.5">
             <input
@@ -653,5 +646,18 @@ function ComposerBody({
         )}
       </div>
     </div>
+  );
+}
+
+/** A helper's chat continues through its parent, so the composer says where to go. */
+function HelperNote({ parent }: { parent: string }) {
+  return (
+    <span>
+      Ask the{" "}
+      <button className="underline" onClick={() => void useCoding.getState().select(parent)}>
+        parent chat
+      </button>{" "}
+      to continue this helper, or fork it.
+    </span>
   );
 }
