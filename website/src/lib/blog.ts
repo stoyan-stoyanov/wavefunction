@@ -7,7 +7,7 @@ export const POSTS = [
     title: "Sensor: Watching your coding agent in real time with Wavefunction",
     description:
       "We tested Wavefunction’s Sensor with 32 reviewer models on 250 synthetic coding turns, including misleading research results, weakened checks and honest work that looks suspicious.",
-    date: "2026-11-30",
+    date: "2026-11-28",
     readTime: "15 min read",
   },
   {
