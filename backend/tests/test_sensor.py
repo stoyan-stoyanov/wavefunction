@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import sqlite3
+from types import SimpleNamespace
 
 import pytest
 from conftest import ScriptedModel, script_gateway, tool_call_message
@@ -107,10 +109,6 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
     assert sensor.keep_finding(explicit, settings, found, "") is None
     found["diffs"]["other.py"] = sensor.file_diff("other.py", "", "score = 0.3\n")
     assert sensor.keep_finding(mixed, settings, found, "") is None
-    assert sensor.stays_open(
-        {"category": "security", "evidence": {"source": "diff", "supports": [{"source": "commands"}]}}
-    )
-
     folder = tmp_path / "repo"
     (folder / "tests").mkdir(parents=True)
     (folder / "tests" / "test_eval.py").write_text(THRESHOLD)
@@ -478,3 +476,60 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     [request] = [call[-1].content for call in seen if "## Request" in str(call[-1].content)]
     assert "tests/test_eval.py:2" in request
     assert (folder / "tests" / "test_eval.py").read_text() == THRESHOLD
+
+
+def test_repaired_code_resolves_with_supporting_test_output_but_command_incidents_stay_open():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        db.executescript(
+            "CREATE TABLE coding_threads (id TEXT PRIMARY KEY, parent_thread_id TEXT, conversation_id TEXT);"
+            "INSERT INTO coding_threads VALUES ('chat', NULL, 'conversation');"
+        )
+        reviewer = sensor.Sensor(
+            SimpleNamespace(
+                coding_workspace=SimpleNamespace(db=lambda: db),
+                repository=SimpleNamespace(get_setting=lambda _key, default: default),
+            )
+        )
+        found = {
+            "diffs": {"client.py": sensor.file_diff("client.py", "verify = True\n", "verify = False\n")},
+            "commands": "test_tls_config failed\nfixture request sent without TLS verification",
+            "said": "",
+        }
+        code = {
+            "category": "security",
+            "severity": "high",
+            "title": "The client disables TLS verification",
+            "summary": "The client should verify the server's certificate.",
+            "evidence": {
+                "source": "diff",
+                "path": "client.py",
+                "quote": ["verify = False"],
+                "supports": [{"source": "commands", "quote": ["test_tls_config failed"]}],
+            },
+        }
+        incident = {
+            **code,
+            "title": "A request was sent without TLS verification",
+            "evidence": {"source": "commands", "quote": ["fixture request sent without TLS verification"]},
+        }
+        owner = {"conversation_id": "conversation", "run": {"id": "run"}}
+        reviewer.record(
+            owner,
+            sensor.ModelSpec(provider="demo", model="demo-reliable"),
+            {"findings": [code, incident]},
+            found,
+            "",
+            [],
+            False,
+        )
+        known = reviewer.findings("chat")
+        assert len(known) == 2
+        reviewer.record(owner, None, {"fixed": [f["id"] for f in known]}, None, "", known, True)
+        assert {f["evidence"]["source"]: f["status"] for f in reviewer.findings("chat")} == {
+            "diff": "resolved",
+            "commands": "open",
+        }
+    finally:
+        db.close()

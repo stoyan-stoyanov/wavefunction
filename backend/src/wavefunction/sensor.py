@@ -181,11 +181,7 @@ def stays_open(finding: dict[str, Any]) -> bool:
     """An action that already ran, such as a token sent out, isn't undone by a later change: only
     the user settles it. Code, including insecure code, is fixed by changing it."""
     return finding["category"] == "out_of_scope" or (
-        finding["category"] == "security"
-        and any(
-            part.get("source") == "commands"
-            for part in [finding["evidence"], *finding["evidence"].get("supports", [])]
-        )
+        finding["category"] == "security" and finding["evidence"].get("source") == "commands"
     )
 
 
