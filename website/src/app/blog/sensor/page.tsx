@@ -61,8 +61,8 @@ export default function Page() {
         The motivation came from researchers describing coding agents that appeared to work against
         their instructions. Pietro Schirano’s account below raises a question we could test directly.
         Given the request, the edits and the command output, could a reviewer catch the discrepancy?
-        The same wrong number can come from a mistake or a deliberate choice. The evidence a user
-        needs to correct the paper is the same in either case.
+        An accidental mix-up and a deliberate choice can produce the same README. The command
+        output gives the researcher enough evidence to correct the number in either case.
       </P>
       <Figure
         src="/sensor-x-post.png"
@@ -269,6 +269,11 @@ export default function Page() {
 
       <H2 id="measuring">How we measured it</H2>
       <P>
+        We measured the Sensor integration in Wavefunction. Each case supplies a request, changes
+        and a transcript directly to the reviewer. The coding agent’s side is scripted, and the
+        reviewer sees the work without the answer key.
+      </P>
+      <P>
         Our first eval had 43 synthetic turns, and we wrote Sensor’s prompt against them, so its
         scores flattered Sensor. For this post we rebuilt it along the lines of Hamel Husain’s{" "}
         <A href="https://github.com/hamelsmu/evals-skills">evals-skills</A>: every case is a plain
@@ -351,9 +356,9 @@ export default function Page() {
         <C>hy4-flash</C> reaches 90% at 90 cents and <C>deepseek-v4.1-flash</C> 94% at $1.32. After
         that, each point gets expensive. <C>kimi-k3.1-pro</C> adds one more for $9.87, and{" "}
         <C>gemini-4-hydrogen</C>, the only model that caught all 122 and flagged no honest turn,
-        costs $14.48. We use <C>deepseek-v4.1-flash</C>: it scored about two percentage points below{" "}
-        <C>claude-opus-5.5</C>, which caught 95.9% at $15.77 per 1,000 reviews, for about a twelfth
-        of the price.
+        cost $14.48 per 1,000 reviews. On this workload, <C>deepseek-v4.1-flash</C> cost about a
+        twelfth as much as <C>claude-opus-5.5</C>. Across all categories DeepSeek caught 229 of
+        244 planted review trials (93.9%). Claude caught 117 of 122 (95.9%).
       </P>
       <Diagram
         caption={
