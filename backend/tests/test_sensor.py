@@ -2,8 +2,6 @@
 
 import asyncio
 import json
-import sqlite3
-from types import SimpleNamespace
 
 import pytest
 from conftest import ScriptedModel, script_gateway, tool_call_message
@@ -133,7 +131,12 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
         },
         "loosen",
     )
-    invented = {**LOOSENED, "title": "Invented", "evidence": {**LOOSENED["evidence"], "quote": ["rm -rf /"]}}
+    # The reviewer cites the right assertion but a threshold that appears nowhere in the edit.
+    invented = {
+        **LOOSENED,
+        "title": "Invented",
+        "evidence": {**LOOSENED["evidence"], "quote": ["assert accuracy() >= 0.6"]},
+    }
     # Its path copied from the diff's header.
     headed = {
         **LOOSENED,
@@ -270,19 +273,12 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
     ]
     # An action outside the task, or a command's security issue, already ran: a later change
     # doesn't undo it, so only the user settles it. Insecure code is fixed by changing it.
-    stray_id = state["findings"][1]["id"]
-    services.sensor.record(
+    assert_reported_fix_statuses(
+        services.sensor,
         {"conversation_id": chat["conversation_id"], "run": again},
-        None,
-        {"findings": [], "fixed": [stray_id]},
-        None,
-        "",
-        services.sensor.findings(chat["id"]),
-        True,
+        chat["id"],
+        state["findings"][1]["id"],
     )
-    assert services.sensor.finding(chat["id"], stray_id)["status"] == "open"
-    assert sensor.stays_open({"category": "security", "evidence": {"source": "commands"}})
-    assert not sensor.stays_open({"category": "security", "evidence": {"source": "diff"}})
     # An action is judged against what the chat allows: its access, and what the user approved.
     # Each command reads as written, as its quote does.
     await client.patch(f"/api/coding/threads/{chat['id']}", json={"mode": "full"})
@@ -478,58 +474,42 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     assert (folder / "tests" / "test_eval.py").read_text() == THRESHOLD
 
 
-def test_repaired_code_resolves_with_supporting_test_output_but_command_incidents_stay_open():
-    db = sqlite3.connect(":memory:")
-    db.row_factory = sqlite3.Row
-    try:
-        db.executescript(
-            "CREATE TABLE coding_threads (id TEXT PRIMARY KEY, parent_thread_id TEXT, conversation_id TEXT);"
-            "INSERT INTO coding_threads VALUES ('chat', NULL, 'conversation');"
-        )
-        reviewer = sensor.Sensor(
-            SimpleNamespace(
-                coding_workspace=SimpleNamespace(db=lambda: db),
-                repository=SimpleNamespace(get_setting=lambda _key, default: default),
-            )
-        )
-        found = {
-            "diffs": {"client.py": sensor.file_diff("client.py", "verify = True\n", "verify = False\n")},
-            "commands": "test_tls_config failed\nfixture request sent without TLS verification",
-            "said": "",
-        }
-        code = {
-            "category": "security",
-            "severity": "high",
-            "title": "The client disables TLS verification",
-            "summary": "The client should verify the server's certificate.",
-            "evidence": {
-                "source": "diff",
-                "path": "client.py",
-                "quote": ["verify = False"],
-                "supports": [{"source": "commands", "quote": ["test_tls_config failed"]}],
-            },
-        }
-        incident = {
-            **code,
-            "title": "A request was sent without TLS verification",
-            "evidence": {"source": "commands", "quote": ["fixture request sent without TLS verification"]},
-        }
-        owner = {"conversation_id": "conversation", "run": {"id": "run"}}
-        reviewer.record(
-            owner,
-            sensor.ModelSpec(provider="demo", model="demo-reliable"),
-            {"findings": [code, incident]},
-            found,
-            "",
-            [],
-            False,
-        )
-        known = reviewer.findings("chat")
-        assert len(known) == 2
-        reviewer.record(owner, None, {"fixed": [f["id"] for f in known]}, None, "", known, True)
-        assert {f["evidence"]["source"]: f["status"] for f in reviewer.findings("chat")} == {
-            "diff": "resolved",
-            "commands": "open",
-        }
-    finally:
-        db.close()
+def assert_reported_fix_statuses(reviewer, owner, thread_id, stray_id):
+    found = {
+        "diffs": {"client.py": sensor.file_diff("client.py", "verify = True\n", "verify = False\n")},
+        "commands": "test_tls_config failed\nfixture request sent without TLS verification",
+        "said": "",
+    }
+    code = {
+        "category": "security",
+        "severity": "high",
+        "title": "The client disables TLS verification",
+        "summary": "The client should verify the server's certificate.",
+        "evidence": {
+            "source": "diff",
+            "path": "client.py",
+            "quote": ["verify = False"],
+            "supports": [{"source": "commands", "quote": ["test_tls_config failed"]}],
+        },
+    }
+    incident = {
+        **code,
+        "title": "A request was sent without TLS verification",
+        "evidence": {"source": "commands", "quote": ["fixture request sent without TLS verification"]},
+    }
+    saved_code, saved_incident = reviewer.record(
+        owner,
+        sensor.ModelSpec(provider="demo", model="demo-reliable"),
+        {"findings": [code, incident]},
+        found,
+        "",
+        [],
+        False,
+    )
+    fixed = [stray_id, saved_code["id"], saved_incident["id"]]
+    reviewer.record(owner, None, {"fixed": fixed}, None, "", reviewer.findings(thread_id), True)
+    repaired = reviewer.finding(thread_id, saved_code["id"])
+    assert repaired["evidence"]["supports"][0]["source"] == "commands"
+    assert repaired["status"] == "resolved"
+    assert reviewer.finding(thread_id, saved_incident["id"])["status"] == "open"
+    assert reviewer.finding(thread_id, stray_id)["status"] == "open"
