@@ -16,7 +16,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from typing import Annotated, Any, NotRequired
+from typing import TYPE_CHECKING, Annotated, Any, NotRequired, cast
 
 import httpx
 from langchain.agents.middleware import (
@@ -32,6 +32,7 @@ from langchain.agents.middleware.types import PrivateStateAttr, hook_config
 from langchain_core.exceptions import ContextOverflowError
 from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, SystemMessage, ToolMessage
 from langchain_core.messages.utils import count_tokens_approximately, get_buffer_string
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.channels.untracked_value import UntrackedValue
@@ -40,6 +41,9 @@ from langgraph.errors import GraphBubbleUp
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
 from .models import gateway_diagnostics, is_retryable_provider_error
+
+if TYPE_CHECKING:
+    from langchain_anthropic import ChatAnthropic
 
 logger = logging.getLogger(__name__)
 
@@ -356,6 +360,7 @@ class ProviderPolicyMiddleware(AgentMiddleware):
                 if recover := getattr(request.model, "interrupted_usage", None):
                     usage, recovered = await recover()
                 diagnostics, stream = request_diagnostics(), stream_diagnostics()
+                timeout = getattr(error, "timeout_s", ...)
                 emit_policy(
                     "model_call_failed",
                     call_id=call_id,
@@ -363,7 +368,7 @@ class ProviderPolicyMiddleware(AgentMiddleware):
                     usage=[usage or None],
                     usage_status="recovered" if recovered else "reported" if usage else "unknown",
                     **({"recovered_usage": recovered} if recovered else {}),
-                    **({"timeout_seconds": error.timeout_s} if hasattr(error, "timeout_s") else {}),
+                    **({"timeout_seconds": timeout} if timeout is not ... else {}),
                     **({"stream": stream} if stream else {}),
                     **({"cache_diagnostics": diagnostics} if diagnostics else {}),
                 )
@@ -390,9 +395,9 @@ def _is_user_message(message) -> bool:
             "plan_reminder",
             "environment",
             "helper_update",
+            "sensor",
         }
-        # Checkpoints from older versions contain the same notice without a source tag.
-        and message.content != TRUNCATION_NOTICE
+        and message.content != TRUNCATION_NOTICE  # Older checkpoints have no source tag.
     )
 
 
@@ -454,6 +459,9 @@ def coding_state(messages) -> dict:
 class CodingSummary(str):
     """Carry structured evidence into the summary message without shared mutable state."""
 
+    coding_state: dict[str, Any]
+    loaded_tools: list[str]
+
     def __new__(cls, text, state, loaded_tools=()):
         instance = super().__new__(cls, text)
         instance.coding_state = state
@@ -478,7 +486,7 @@ def _compacting() -> bool:
     return False
 
 
-def _summary_config() -> dict:
+def _summary_config() -> RunnableConfig:
     return {"metadata": {"lc_source": "summarization", **internal_call_metadata()}}
 
 
@@ -556,12 +564,7 @@ class RetryingSummarizationMiddleware(SummarizationMiddleware):
         }
 
     def _continuation(self, messages):
-        """The model and messages that ask for the summary as the conversation's next message.
-
-        The instructions and tools of the conversation's last request, and its messages as the
-        request budget prepares them, which is how the agent's own calls sent them. None before
-        this process has seen a request of this conversation.
-        """
+        """Reuse the chat’s last model request so its cached instructions and tools prefix the summary."""
         sent = self._sent.get(_conversation())
         if sent is None or self.store is None or not messages:
             return None
@@ -579,14 +582,12 @@ class RetryingSummarizationMiddleware(SummarizationMiddleware):
         # The tools stay, because they are part of what the provider cached and some refuse a
         # history of tool calls without them; "none" keeps the model from calling one. LangChain's
         # Anthropic model reads a plain string as the name of a tool to force.
-        anthropic = (self._summary_model.metadata or {}).get("provider") == "anthropic"
-        model = (
-            self._summary_model.bind_tools(
-                prepared.tools, tool_choice={"type": "none"} if anthropic else "none"
-            )
-            if prepared.tools
-            else self._summary_model
-        )
+        model = self._summary_model
+        if prepared.tools:
+            if (model.metadata or {}).get("provider") == "anthropic":
+                model = cast("ChatAnthropic", model).bind_tools(prepared.tools, tool_choice={"type": "none"})
+            else:
+                model = model.bind_tools(prepared.tools, tool_choice="none")
         system = [prepared.system_message] if prepared.system_message else []
         return model, [*system, *prepared.messages], output_id
 
@@ -720,7 +721,8 @@ class RetryingSummarizationMiddleware(SummarizationMiddleware):
             time.sleep(delay)
 
     async def _acreate_summary(self, messages_to_summarize):
-        for attempt in range(4):
+        attempt = 0
+        while True:
             try:
                 reason = "no_request_seen"
                 try:
@@ -748,6 +750,7 @@ class RetryingSummarizationMiddleware(SummarizationMiddleware):
                 delay = retry_delay(error, attempt)
             emit_policy("model_retry", source="summarization", delay_seconds=delay)
             await asyncio.sleep(delay)
+            attempt += 1
 
 
 class ToolCallRejected(PermissionError):
@@ -1157,11 +1160,11 @@ class RequestBudgetMiddleware(AgentMiddleware):
                     )
                     if start is None:
                         break
-                    ids = {call["id"] for call in messages[start].tool_calls}
+                    ids = {call["id"] for call in cast(AIMessage, messages[start]).tool_calls}
                     end = start + 1
                     answered = set()
-                    while end < len(messages) and isinstance(messages[end], ToolMessage):
-                        answered.add(messages[end].tool_call_id)
+                    while end < len(messages) and isinstance(response := messages[end], ToolMessage):
+                        answered.add(response.tool_call_id)
                         end += 1
                     if not ids <= answered:
                         break
@@ -1212,29 +1215,24 @@ class RequestBudgetMiddleware(AgentMiddleware):
     def _fit_requests(
         self, request: ModelRequest, budget: int, page: int, ratio: float = 1.0
     ) -> ModelRequest:
-        """Excerpt the longest user messages, largest first, until the request fits.
-
-        Each excerpt keeps the message's head and tail and names the archived whole — the
-        contract a clipped tool result already has — so an instruction at the end of a long
-        request is still in front of the model and the rest is one `read_tool_output` away.
-        """
+        """Excerpt the longest user messages until the request fits; keep both ends and an archive link."""
         messages = list(request.messages)
         originals: dict[int, str] = {}
         limits: dict[int, int] = {}
         while request_tokens(request.override(messages=messages), ratio) > budget:
             # Not the environment notice: its AGENTS.md guidance is kept whole, as it was in the
             # system prompt, and a request that cannot fit beside it is refused below.
-            candidates = [
-                index
+            candidates = {
+                index: message.content
                 for index, message in enumerate(messages)
                 if isinstance(message, HumanMessage)
                 and isinstance(message.content, str)
                 and message.additional_kwargs.get("lc_source") != "environment"
-            ]
+            }
             if not candidates:
                 break
-            index = max(candidates, key=lambda i: limits.get(i, len(messages[i].content)))
-            original = originals.setdefault(index, messages[index].content)
+            index = max(candidates, key=lambda i: limits.get(i, len(candidates[i])))
+            original = originals.setdefault(index, candidates[index])
             limit = limits.get(index, len(original)) // 2
             if limit < 2_000:
                 break

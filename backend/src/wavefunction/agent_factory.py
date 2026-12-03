@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 from langchain.agents import create_agent
@@ -160,10 +161,24 @@ def assemble_middleware(
     if skills:
         middleware.append(SkillsMiddleware(skills))
 
+    prepare_feedback = prepare_draft_final = None
     if steering is not None:
         from .steering import SteeringMiddleware
 
-        middleware.append(SteeringMiddleware(steering, close_steering, apply_steering, helper_updates))
+        if document_context and document_context.coding_workspace and document_context.run_id:
+            sensor = document_context.coding_workspace.services.sensor
+            prepare_feedback = partial(sensor.flush_steers, document_context.run_id)
+            prepare_draft_final = partial(sensor.prepare_draft_final, document_context.run_id)
+        middleware.append(
+            SteeringMiddleware(
+                steering,
+                close_steering,
+                apply_steering,
+                helper_updates,
+                prepare_feedback,
+                prepare_draft_final,
+            )
+        )
 
     # Tools raise; this converts the exception into a message the model can read and react to.
     middleware.append(ToolErrorMiddleware(surface_tool_error))
@@ -189,7 +204,11 @@ def assemble_middleware(
     if steering is not None:
         from .steering import SteeringAfterCompaction
 
-        middleware.append(SteeringAfterCompaction(steering, close_steering, apply_steering, helper_updates))
+        middleware.append(
+            SteeringAfterCompaction(
+                steering, close_steering, apply_steering, helper_updates, prepare_feedback
+            )
+        )
     if document_context is not None:
         # After compaction, whose summary can replace the environment notice: this is the last
         # step before the model call, and says it again where none is left.

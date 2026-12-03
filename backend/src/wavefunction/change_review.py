@@ -119,6 +119,7 @@ class ChangeReviews:
                 "Command changes are observations during execution. Concurrent edits in a shared folder may also appear."
             )
         stamp = now_iso()
+        changed = False
         with self.ws.db() as db:
             existing = db.execute(
                 "SELECT warnings FROM coding_review_runs WHERE run_id = ?", (run_id,)
@@ -206,10 +207,13 @@ class ChangeReviews:
                         "INSERT INTO coding_change_contents VALUES (?, ?, ?, ?, ?)",
                         (change_id, old.get("data"), new.get("data"), old.get("mode"), new.get("mode")),
                     )
+                changed = changed or old["version"] != new["version"]
             db.execute(
                 "UPDATE coding_review_runs SET warnings = ? WHERE run_id = ?",
                 (json.dumps(list(dict.fromkeys(warnings))), run_id),
             )
+        if changed and run["status"] == "running":
+            self.ws.services.sensor.tracked_edit(run_id, terminal=source == "terminal")
 
     @asynccontextmanager
     async def operation(self, thread_id, run_id, folder, runner, *, paths=None, source="file"):

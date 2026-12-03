@@ -346,6 +346,7 @@ async def coding(tmp_path, monkeypatch):
     for run_id, task in list(services.runtime.tasks.items()):
         if not task.done():
             await services.runtime.cancel(run_id)
+    await services.sensor.close()
     await services.runtime.aclose()
     await services.computer.shutdown()
     await workspace.terminals.shutdown()

@@ -23,9 +23,11 @@ PARALLEL_HINT = (
 ATTACHED_FILES = "attached_files"
 
 
-def user_message(text: str, files: list[dict] | None, **kwargs) -> HumanMessage:
-    """What the user wrote, with the IDs of the files it sent."""
-    extra = {ATTACHED_FILES: [row["id"] for row in files]} if files else {}
+def user_message(text: str, files: list[dict] | None, *, source: str | None = None, **kwargs) -> HumanMessage:
+    """A submitted message, preserving its origin and attached file IDs."""
+    extra: dict = {ATTACHED_FILES: [row["id"] for row in files]} if files else {}
+    if source:
+        extra["lc_source"] = source
     return HumanMessage(content=text, additional_kwargs=extra, **kwargs)
 
 
@@ -52,11 +54,15 @@ class SteeringMiddleware(AgentMiddleware):
         close: Callable | None = None,
         apply: Callable | None = None,
         helper_updates: Callable | None = None,
+        prepare_feedback: Callable | None = None,
+        prepare_draft_final: Callable | None = None,
     ):
         self.pending = pending
         self.close = close
         self.apply = apply
         self.helper_updates = helper_updates
+        self.prepare_feedback = prepare_feedback
+        self.prepare_draft_final = prepare_draft_final
 
     def _fresh(self, state):
         events = self.pending()
@@ -74,8 +80,16 @@ class SteeringMiddleware(AgentMiddleware):
         return {
             "messages": [
                 user_message(
-                    item["text"] + (PARALLEL_HINT if delegates and not item.get("pause_reply") else ""),
+                    item["text"]
+                    + (
+                        PARALLEL_HINT
+                        if delegates
+                        and not item.get("pause_reply")
+                        and (item.get("coding_context") or {}).get("source") != "sensor"
+                        else ""
+                    ),
                     item.get("reference_files"),
+                    source=(item.get("coding_context") or {}).get("source"),
                     id=f"steering-{item['id']}",
                 )
                 for item in fresh
@@ -136,6 +150,8 @@ class SteeringMiddleware(AgentMiddleware):
         return update or None
 
     async def abefore_model(self, state, runtime):
+        if self.prepare_feedback:
+            await self.prepare_feedback()
         update = await self._apply_updates(state) or {}
         last = state.get("messages", [])[-1:]
         if (
@@ -146,19 +162,29 @@ class SteeringMiddleware(AgentMiddleware):
             update["helper_finish_attempts"] = 0
         return update or None
 
+    def _has_pending_work(self, state) -> bool:
+        if self._fresh(state):
+            return True
+        if self.helper_updates is None:
+            return False
+        helpers = self.helper_updates(state.get("helper_cursors") or {})
+        return bool(helpers["updates"] or helpers["pending_count"] or helpers.get("wait_for_user"))
+
     @hook_config(can_jump_to=["model"])
     async def aafter_model(self, state, runtime):
         # An update can arrive while the final answer is streaming. Give it a model step
         # before ending, while allowing outstanding tool calls to finish in their normal order.
         final = state.get("messages", [])[-1:]
-        if (
-            final
-            and isinstance(final[0], AIMessage)
-            and not final[0].tool_calls
-            and not final[0].additional_kwargs.get(LIMIT_MARK)
-            and (update := await self._apply_updates(state))
-        ):
-            return {**update, **({"jump_to": "model"} if update.get("messages") else {})}
+        if final and isinstance(final[0], AIMessage) and not final[0].additional_kwargs.get(LIMIT_MARK):
+            calls = final[0].tool_calls
+            # A completed feedback packet can still reach a streaming final or wake a helper
+            # wait as before. An ordinary tool batch first gets to apply the developer's edit.
+            if not calls and self.prepare_draft_final:
+                await self.prepare_draft_final(lambda: self._has_pending_work(state))
+            elif self.prepare_feedback and all(call["name"] == "wait_agents" for call in calls):
+                await self.prepare_feedback()
+            if not calls and (update := await self._apply_updates(state)):
+                return {**update, **({"jump_to": "model"} if update.get("messages") else {})}
         return None
 
     @hook_config(can_jump_to=["model"])
@@ -204,6 +230,8 @@ class SteeringAfterCompaction(SteeringMiddleware):
         if summary is None or summary == self._summary:
             return None
         self._summary = summary
+        if self.prepare_feedback:
+            await self.prepare_feedback()
         return await self._apply_updates(state, include_helpers=False)
 
     # Helper results and ending the turn stay with the main instance.

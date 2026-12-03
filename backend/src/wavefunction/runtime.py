@@ -34,7 +34,7 @@ from .local_coding import REPOSITORY_FOLDERS_SETTING
 from .models import NESTED_USAGE, ModelGateway, describe_provider_error, message_usage
 from .models import merge_usage as _merge_usage
 from .records import Run, RunEvent
-from .repository import Repository
+from .repository import Repository, tool_result_payload
 from .sandbox import GRANTS_SETTING, load_grants
 from .setup_rows import setup_row_status
 from .spec_v2 import CONNECTOR_TOOL, AgentSpecV2, load_spec
@@ -815,8 +815,7 @@ class RuntimeManager:
                 await self._settled(predecessor, TERMINAL_STATUSES)
             if run_id not in self.active:
                 return
-            # Once the task before it has settled: a follow-up queued behind a task that then
-            # failed or was stopped takes over that task's helpers too.
+            # After the prior task settles, a follow-up adopts its helpers even if it failed or stopped.
             run = self.repository.get_run(run_id)
             if (
                 run["kind"] == "user"
@@ -827,7 +826,8 @@ class RuntimeManager:
             self.active[run_id].started_at = time.monotonic()
             # A compaction adds nothing to the conversation; its text is only what the chat shows.
             files = run["input"].get("initial_reference_files")
-            message = [] if self.active[run_id].compact else [user_message(input_text, files)]
+            source = (run["input"].get("coding_context") or {}).get("source")
+            message = [] if self.active[run_id].compact else [user_message(input_text, files, source=source)]
             await self._execute(run_id, {"messages": message}, emit)
         except asyncio.CancelledError:
             if active := self.active.get(run_id):
@@ -1998,11 +1998,7 @@ def _message_events(message: Any, open_calls: dict[str, str], agent_id: str = ""
             {
                 "type": "tool_failed" if is_error else "tool_completed",
                 "node_id": name,
-                "payload": {
-                    "id": call_id,
-                    "tool": name,
-                    "result": content if isinstance(content, str) else str(content),
-                },
+                "payload": tool_result_payload(message, call_id, name, content, is_error),
             }
         )
         # A screenshot result carries only a text sentinel — the PNG lives on disk. The extra

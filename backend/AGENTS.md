@@ -21,14 +21,14 @@ Python 3.12, FastAPI and LangGraph. Read the root [AGENTS.md](../AGENTS.md) firs
 | API response shapes | `responses.py` (the `response_model` of each route) | `conftest.py` checks every response against its model |
 | What the model reads | assembled by `agent_factory.py`, `local_coding.py`, `toolkit.py`; committed in `tests/fixtures/prompt_surface/default_chat.md` | `test_prompt_surface.py` |
 
-The tests drive the HTTP API, so find a behavior's tests by its route or name, not by imports: `rg -l "/fork" tests/`.
+Find HTTP API tests by route or behavior with `rg -l "/fork" tests/`.
 
 ## Testing
 
 - Run pytest from this folder: `uv run --no-sync pytest tests/test_x.py -k name`. The whole suite: `npm run test:backend` from the root.
 - `tests/conftest.py` gives each run a temporary data folder and signs `gh` out. Its `coding` fixture serves the API over isolated services; `ScriptedModel`, `tool_call_message` and `script_gateway` drive real tool loops without a model. The plain helpers `create`, `git` and `repository` are in `tests/support.py`. No test module imports another.
 - Markers: `sandbox` (needs Seatbelt or `bwrap`; skipped elsewhere), `destructive` (runs real deletions; CI only, never locally), `live` (real external services; opt-in with `-m live`).
-- The irreversible-command classifier's table test is in `test_sandbox.py`, which is `destructive` as a whole, so it runs only in CI: try new cases locally by passing their text to `command_danger`.
+- `test_sandbox.py` is destructive and runs only in CI. Check new cases locally by passing text to `command_danger`.
 - The budget (count and time) is in [docs/TESTING.md](../docs/TESTING.md) and enforced by `conftest.py`.
 
 ## Rules here
@@ -41,3 +41,4 @@ The tests drive the HTTP API, so find a behavior's tests by its route or name, n
 - `http.server`'s `HTTPServer` looks up its own address when it binds. Nothing reads the answer, and where the resolver doesn't answer (GitHub's macOS 15 and 26 runners) that takes 35 s, so `conftest.py` stubs `socket.getfqdn`, a program a test starts in its own process uses a plain `socketserver` server, and the OAuth callback server skips the lookup.
 - Git on macOS writes paths precomposed (NFC), while a folder made in Finder keeps its accents decomposed (NFD) on disk: compare such paths normalized.
 - Compare builds on Python 3.12, as CI and the app do: 3.13 strips docstring indentation, which changes `tools_sha256`.
+- Recheck Sensor feedback against its run and latest user request before delivery.

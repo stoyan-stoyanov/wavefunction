@@ -278,7 +278,7 @@ def build_hands(
                 "coding": {"read": path},
                 "local_image": image_id,
             }
-        return result["text"], {"coding": {"read": path}}
+        return result["text"], {"coding": {"read": path, "read_version": result["version"]}}
 
     @tool("write_file", response_format="content_and_artifact")
     async def write_file(path: str, content: str) -> tuple[str, dict]:

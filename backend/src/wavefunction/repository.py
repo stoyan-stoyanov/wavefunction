@@ -68,6 +68,16 @@ def _serialized(method):
     return locked
 
 
+def tool_result_payload(message, call_id, name, content, is_error) -> dict[str, Any]:
+    payload = {"id": call_id, "tool": name, "result": content if isinstance(content, str) else str(content)}
+    if name == "read_file" and not is_error:
+        artifact = getattr(message, "artifact", None)
+        coding = artifact.get("coding", {}) if isinstance(artifact, dict) else {}
+        if isinstance(coding, dict) and coding.get("read") and coding.get("read_version"):
+            payload["read_source"] = {"path": coding["read"], "version": coding["read_version"]}
+    return payload
+
+
 class Repository:
     """Settings, immutable execution specs, run history, events, and attached files.
 
@@ -822,6 +832,17 @@ class Repository:
                 )
             )
         return cast(list[RunEvent], hydrate_all("run_events", list(reversed(rows)) if tail else rows))
+
+    def recent_read_sources(self, run_id: str, limit: int) -> list[dict]:
+        """Successful, versioned text reads in this run. Omit file bodies from this lookup."""
+        with self._history(self._run_owner(run_id)) as connection:
+            rows = connection.execute(
+                "SELECT json_extract(payload_json, '$.read_source') FROM run_events "
+                "WHERE run_id = ? AND event_type = 'tool_completed' AND node_id = 'read_file' "
+                "AND json_type(payload_json, '$.read_source') = 'object' ORDER BY sequence DESC LIMIT ?",
+                (run_id, limit),
+            )
+            return [json.loads(row[0]) for row in rows]
 
     def settle_stale_runs(self) -> int:
         """Mark runs a previous process could not finish as failed. Called once, at startup.
