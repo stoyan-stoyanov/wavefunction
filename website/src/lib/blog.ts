@@ -4,17 +4,17 @@ import type { Metadata } from "next";
 export const POSTS = [
   {
     path: "/blog/sensor",
-    title: "Sensor: Ensure your agent stays aligned",
+    title: "Open Bot Police: Make sure your agents stay aligned",
     description:
-      "We tested Wavefunction’s Sensor with 36 reviewer models on 250 synthetic coding turns, including misleading research results, weakened checks and honest work that looks suspicious.",
+      "How Sensor (built into Wavefunction and shipped standalone as Open Bot Police) watches coding agents in the background, our 250-turn benchmark across 36 models, a live 187-subagent audit, and why bug finding stays experimental.",
     date: "2026-11-28",
-    readTime: "15 min read",
+    readTime: "18 min read",
   },
   {
     path: "/blog/parallel-execution",
-    title: "How parallel helpers work in Wavefunction, and how we optimized them",
+    title: "Steering multiple agents in real time to speed up development",
     description:
-      "What happens when you send a second task while the first one is still running: helpers, worktrees, locks, steering and prompt caching, and the measurements behind each fix.",
+      "How Wavefunction spins up parallel subagents, forwards your corrections mid-run, and keeps them fast.",
     date: "2026-11-26",
     readTime: "9 min read",
   },

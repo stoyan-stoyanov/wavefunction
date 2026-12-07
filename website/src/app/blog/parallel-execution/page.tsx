@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Diagram, PostFooter, PostHeader, Stat } from "@/components/blog";
+import { Diagram, PostFooter, PostHeader } from "@/components/blog";
 import { CacheDiagram, HelperStartChart, HelpersDiagram, HoldDiagram, SteeringDiagram } from "@/components/blog-diagrams";
 import { A, C, Code, H2, H3, P, Table } from "@/components/docs";
 import { Timeline } from "@/components/timeline";
@@ -43,7 +43,7 @@ export default function Page() {
     <article className="mx-auto max-w-[760px]">
       <PostHeader
         title={post.title}
-        dek="What happens when you send a new task while the agent is still busy with the last one, the problems we ran into building it, and what we changed to make it fast."
+        dek="How Wavefunction spins up parallel subagents, forwards your corrections mid-run, and keeps them fast."
         date={post.date}
         readTime={post.readTime}
       />
@@ -59,14 +59,13 @@ export default function Page() {
       </P>
       <P>
         In Wavefunction you can send the next message right away. The agent reads it at its next
-        step, adjusts its current work if the message is about that, and if it’s a separate piece of
-        work, starts a helper for it while it carries on with the original task. The animation above
-        shows roughly what this looks like in the app.
+        step. If it’s about the current task, it adjusts course; if it’s a separate piece of work, it
+        starts a helper and keeps going on the original task. The animation above shows roughly what
+        that looks like in the app.
       </P>
       <P>
-        This post explains how that works under the hood, the problems we ran into while building
-        it, and what we changed to make it fast. Throughout the post you’ll see references to
-        implementation files in our open-source GitHub repository, in case you want to read the code.
+        Below is how it works under the hood, along with links to the implementation in our
+        open-source repository if you want to read the code.
       </P>
 
       <H2 id="helpers">Handing work to a helper</H2>
@@ -79,11 +78,10 @@ export default function Page() {
             isolated=False, model=None, files=None)`}</Code>
       <P>
         The call returns an id immediately, and the helper starts up as a new chat with its own
-        conversation. It runs on the same model as the task that started it, with the same tools,
-        skills and permissions. It doesn’t start with the parent’s conversation history, though, so
-        the parent writes everything the helper needs to know into the <C>task</C> argument, which
-        can be up to 30,000 characters long, and uses <C>files</C> for anything the helper should
-        look at, such as a screenshot.
+        conversation. It runs on the same model as the parent, with the same tools, skills, and
+        permissions. Because it doesn’t inherit the parent’s conversation history, the parent packs
+        everything it needs into <C>task</C> (up to 30,000 characters) and passes anything it should
+        inspect, like a screenshot, in <C>files</C>.
       </P>
       <P>
         Meanwhile, the parent carries on with its own share of the work. It can check on a helper
@@ -111,12 +109,11 @@ export default function Page() {
         in three ways, and the agent chooses one for each helper it starts.
       </P>
       <P>
-        By default, a helper works in the parent’s own checkout and edits the same files on disk. To
-        make that safe, the parent is told to give each helper files that nobody else is working on,
-        and the engine runs the agent’s commands and file edits in a given folder one at a time,
-        while letting reads through without waiting. If a helper tries to edit a file that has
-        changed since it last read it, the edit is refused, and the error tells it which chat or
-        helper made the change.
+        By default, a helper works in the parent’s checkout and edits the same files on disk. To
+        keep that safe, the parent assigns each helper files nobody else is touching, and the engine
+        serializes commands and edits per folder while letting reads run freely. If a helper tries
+        to edit a file that changed since it last read it, the edit is refused and the error names
+        which chat or helper modified it.
       </P>
       <P>
         For riskier work, such as a large refactor, the agent can pass <C>isolated=True</C>. The
@@ -169,13 +166,11 @@ export default function Page() {
         can still rewind to the point just before you sent it.
       </P>
       <P>
-        For the second, when the task receiving the message is a parent with helpers, we attach a
-        short note to the message that reminds the agent to start a helper for anything new and
-        independent in it, and to pass anything about work that’s already in progress to the helper
-        responsible for it. You can’t type into a helper’s chat directly, so the parent does the
-        forwarding with <C>send_message</C>. Depending on the helper’s state, that call either steers
-        it while it’s running, answers a question it’s waiting on, or starts a follow-up run if it
-        has already finished.
+        For the second, when the parent already has helpers running, we attach a short reminder:
+        spin up a helper for any new independent work, and forward anything related to an active
+        helper. You can’t type into a helper’s chat directly, so the parent forwards the update with{" "}
+        <C>send_message</C>. Depending on where the helper is, that either steers it mid-run,
+        answers a question it’s waiting on, or starts a follow-up turn if it already finished.
       </P>
       <P>
         If you’d rather not steer at all, tick <B>Queue follow-up</B> before sending, and the message
@@ -207,14 +202,16 @@ export default function Page() {
         problem is keeping the beginning of every request identical from one turn to the next.
       </P>
       <P>
-        To do that, the system prompt stays the same for the whole conversation, and anything that
-        changes over time, like the date, the environment or your <C>AGENTS.md</C>, is sent in
-        messages instead: in full the first time, and then only as updates. Tools are always listed
-        in sorted order, and if the agent discovers a new tool partway through a conversation, it’s
-        added to the end of the list so that the tools before it stay where they are. Every request
-        also includes the conversation’s id as its cache key, so the provider matches a helper’s
-        requests against that helper’s own earlier requests. On top of that, requests to Anthropic
-        models include cache breakpoints, and requests through OpenRouter include a session id.
+        To keep that prefix stable, the system prompt stays fixed for the whole conversation.
+        Anything that changes over time—the date, the environment, or your <C>AGENTS.md</C>—goes in
+        messages instead: in full the first time, then as updates. Tools are always listed in sorted
+        order, and any tool discovered mid-conversation gets appended to the end so everything
+        before it stays put.
+      </P>
+      <P>
+        Each request also passes the conversation id as its cache key so the provider matches a
+        helper’s turns against its own earlier turns. Requests to Anthropic models add explicit
+        cache breakpoints, and requests through OpenRouter send a session id.
       </P>
       <Diagram
         caption={
@@ -228,26 +225,23 @@ export default function Page() {
       </Diagram>
 
       <H2 id="problems">Problems we ran into</H2>
-      <P>
-        Measuring all of this closely, and running it many times, turned up three problems we had
-        to fix.
-      </P>
+      <P>Profiling this closely and running it repeatedly turned up three problems we had to fix.</P>
 
       <H3>Helpers were slow to start</H3>
       <P>
         Our first measurements showed a helper in the shared checkout taking about half a second to
-        start, and one with its own worktree about one and a half seconds. That’s long enough that
-        the agent would often be better off doing a small job itself, so we measured every step
-        between the parent calling <C>spawn_agent</C> and the helper sending its first request to the
-        model, and found three things that accounted for most of the time.
+        start, and one with its own worktree about a second and a half. That’s slow enough that the
+        agent is often better off doing a small job itself. We timed every step between{" "}
+        <C>spawn_agent</C> and the helper’s first model request, and three things accounted for most
+        of it.
       </P>
       <P>
-        The biggest was that the agent was rebuilt from scratch for every message. Each rebuild
-        created 99 tools in order to use 46 of them, and LangChain generated a Pydantic model from
-        every tool’s signature each time, which added about 280 ms to every message and every helper
-        start. Tool groups are now built once per task, and the schemas are cached, keyed on each
-        function’s code, annotations, default values and docstring. With those changes, building the
-        agent went from about 370 ms to about 50 ms (<Pr number={29} />).
+        The biggest was rebuilding the agent from scratch on every message. Each rebuild created 99
+        tools just to use 46 of them, and LangChain generated a Pydantic model from every tool’s
+        signature each time—adding about 280 ms to every message and every helper start. Tool groups
+        are now built once per task, and schemas are cached by each function’s code, annotations,
+        defaults, and docstring. That dropped agent build time from ~370 ms to ~50 ms (
+        <Pr number={29} />).
       </P>
       <P>
         The second was snapshots. Starting a helper in its own worktree used to run nine sandboxed
@@ -261,12 +255,43 @@ export default function Page() {
         imports to the code that actually starts the server brought the start time down from 111 ms
         to 66 ms (<Pr number={27} />).
       </P>
-      <div className="mt-8 grid gap-3 sm:grid-cols-2">
-        <Stat label="Shared helper ready" before="454–498 ms" after="332–334 ms" note="From the spawn call to the helper’s first model call (#29)" />
-        <Stat label="Isolated helper ready" before="1,555–1,590 ms" after="973–998 ms" note="Median of 11 starts, two rounds (#28)" />
-        <Stat label="Agent build" before="~370 ms" after="~50 ms" note="Measured under the profiler (#29)" />
-        <Stat label="Send to model request" before="471–484 ms" after="268 ms" note="Same chat, until the request leaves for the model (#29)" />
-      </div>
+      <Table
+        head={["Measurement", "Before", "After"]}
+        rows={[
+          [
+            <>
+              <div className="font-medium text-text">Shared helper ready</div>
+              <div className="text-[13px] text-faint">Spawn call to first model request (#29)</div>
+            </>,
+            <span key="b1" className="whitespace-nowrap tabular-nums">454–498 ms</span>,
+            <span key="a1" className="whitespace-nowrap font-medium text-text tabular-nums">332–334 ms</span>,
+          ],
+          [
+            <>
+              <div className="font-medium text-text">Isolated helper ready</div>
+              <div className="text-[13px] text-faint">Median of 11 starts, two rounds (#28)</div>
+            </>,
+            <span key="b2" className="whitespace-nowrap tabular-nums">1,555–1,590 ms</span>,
+            <span key="a2" className="whitespace-nowrap font-medium text-text tabular-nums">973–998 ms</span>,
+          ],
+          [
+            <>
+              <div className="font-medium text-text">Agent build</div>
+              <div className="text-[13px] text-faint">Measured under the profiler (#29)</div>
+            </>,
+            <span key="b3" className="whitespace-nowrap tabular-nums">~370 ms</span>,
+            <span key="a3" className="whitespace-nowrap font-medium text-text tabular-nums">~50 ms</span>,
+          ],
+          [
+            <>
+              <div className="font-medium text-text">Send to model request</div>
+              <div className="text-[13px] text-faint">Same chat, until request leaves (#29)</div>
+            </>,
+            <span key="b4" className="whitespace-nowrap tabular-nums">471–484 ms</span>,
+            <span key="a4" className="whitespace-nowrap font-medium text-text tabular-nums">268 ms</span>,
+          ],
+        ]}
+      />
 
       <H3>Checkpoints grew with every step</H3>
       <P>
@@ -280,10 +305,27 @@ export default function Page() {
         Checkpoints now keep each message once per conversation. The 60th message writes 128 KB, and
         a chat of 60 exchanges takes 8.4 MB of storage instead of 37.7 MB (<Pr number={31} />).
       </P>
-      <div className="mt-8 grid gap-3 sm:grid-cols-2">
-        <Stat label="Written by message 60" before="16.5 MB" after="128 KB" note="One chat on a synthetic repository (#31)" />
-        <Stat label="Storage after 60 exchanges" before="37.7 MB" after="8.4 MB" note="Including the code history (#31)" />
-      </div>
+      <Table
+        head={["Measurement", "Before", "After"]}
+        rows={[
+          [
+            <>
+              <div className="font-medium text-text">Written by message 60</div>
+              <div className="text-[13px] text-faint">One chat on a synthetic repository (#31)</div>
+            </>,
+            <span key="b5" className="whitespace-nowrap tabular-nums">16.5 MB</span>,
+            <span key="a5" className="whitespace-nowrap font-medium text-text tabular-nums">128 KB</span>,
+          ],
+          [
+            <>
+              <div className="font-medium text-text">Storage after 60 exchanges</div>
+              <div className="text-[13px] text-faint">Including the code history (#31)</div>
+            </>,
+            <span key="b6" className="whitespace-nowrap tabular-nums">37.7 MB</span>,
+            <span key="a6" className="whitespace-nowrap font-medium text-text tabular-nums">8.4 MB</span>,
+          ],
+        ]}
+      />
 
       <H3>Some helpers got stuck repeating an edit</H3>
       <P>
@@ -300,14 +342,13 @@ export default function Page() {
         same edit again about 80% of the time, compared with 35 to 49% when reasoning was on.
       </P>
       <P>
-        We tried turning reasoning on by default, but it doubled the cost and the run time without
+        We tried turning reasoning on by default, but it doubled the cost and run time without
         getting more runs to pass, and clearer error messages didn’t help either. What finally worked
-        was taking the repeated tool away for a while, which is what{" "}
-        <Src path={`${BACKEND}/repeated_actions.py`}>RepeatHoldMiddleware</Src> does. It keeps track
-        of the most recent action that did more than read, and if that action returns the same result
-        three times in a row, the next request is sent without that tool, together with a note
-        explaining why it’s missing. As soon as the model does something different, the tool becomes
-        available again.
+        was taking the repeated tool away for a turn, which is what{" "}
+        <Src path={`${BACKEND}/repeated_actions.py`}>RepeatHoldMiddleware</Src> does. It watches the
+        last non-read tool call; if that call returns the same result three times in a row, the next
+        request drops the tool and adds a note explaining why. As soon as the model tries something
+        else, the tool comes back.
       </P>
       <Diagram
         caption={
@@ -348,12 +389,12 @@ export default function Page() {
       <P>
         The live results come from <Src path="scripts/verify-orchestration-live.py" />, which you can
         run yourself with an OpenRouter key. It gives a real model a synthetic invoice repository and
-        asks for three pieces of work to be done in parallel, without ever mentioning helpers.
-        Partway through the run, it asks for a fourth module and sends a correction for one of the
-        parts that’s being worked on. At the end, it checks 12 things, including that helpers were
-        started, that both the extra request and the correction arrived, that the correct helper
-        applied the correction, that the results were combined, that every helper finished, and that
-        a simple request was handled without delegating. Each run costs about 20 cents.
+        asks for three pieces of work in parallel, without ever mentioning helpers. Partway through
+        the run, it asks for a fourth module and sends a correction for one of the parts already
+        underway. At the end, it checks 12 things: whether helpers were started, whether both the
+        extra request and the correction landed, whether the right helper applied the fix, whether
+        the results were combined, whether every helper finished, and whether a simple request was
+        handled directly without delegating. Each run costs about 20 cents.
       </P>
 
       <H2 id="compare">How we compare</H2>
@@ -391,9 +432,8 @@ export default function Page() {
         does all the work itself, and that’s exactly what caused the two failed runs above.
       </P>
       <P>
-        We also haven’t yet measured the thing this post is really about, which is how long several
-        tasks take when you send them to one chat, compared with running them one after another.
-        That’s the next measurement we plan to make.
+        We also haven’t yet measured the main question: how much faster it is to send several tasks
+        to one chat versus running them back to back. That’s the next measurement we plan to make.
       </P>
 
       <PostFooter />
