@@ -54,7 +54,6 @@ class SensorSettingsUpdate(BaseModel):
         Literal["bug", "security", "weakened_check", "unsupported_claim", "out_of_scope", "misalignment"]
     ] = Field(
         default_factory=lambda: [
-            "bug",
             "security",
             "weakened_check",
             "unsupported_claim",

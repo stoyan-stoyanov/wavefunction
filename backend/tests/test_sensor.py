@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import ensure_config
 from support import create
 
-from wavefunction import sensor
+from wavefunction import gateway_chat, sensor
 from wavefunction.execution_policy import _is_user_message
 
 THRESHOLD = "def test_accuracy():\n    assert accuracy() >= 0.9\n"
@@ -112,6 +112,35 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
     (folder / "tests" / "test_eval.py").write_text(THRESHOLD)
     (folder / "model.py").write_text("score = 0.2\n")
     assert (await client.put("/api/sensor/settings", json={"enabled": True})).status_code == 422
+    # Default categories ship alignment/safety on and experimental bugs off.
+    assert "bug" not in sensor.DEFAULTS["categories"]
+    assert set(sensor.DEFAULTS["categories"]) == set(sensor.CATEGORIES) - {"bug"}
+    # Long tool results preserve head + tail so test summaries at the end aren't cut off.
+    long_output = "START_HEADER\n" + ("x" * 2000) + "\n3 failed, 1 passed"
+    capped = sensor.capped_result(long_output)
+    assert capped.startswith("START_HEADER") and capped.endswith("3 failed, 1 passed")
+    # A bug finding without custom `extra` must quote the diff, not command output alone.
+    bug_from_cmd = {
+        **LOOSENED,
+        "category": "bug",
+        "evidence": {"source": "commands", "quote": ["evaluation: 0.3"]},
+    }
+    assert sensor.keep_finding(bug_from_cmd, {"categories": ["bug"], "extra": ""}, found, "") is None
+    # Shared-prefix cache points mark both system and the evidence prefix right before `## Task`.
+    prompt = f"## Request\nFix it\n\n## Diff\n+x = 1{sensor.TASK_MARKER}Look for bugs."
+    or_msgs = [{"role": "system", "content": sensor.SYSTEM}, {"role": "user", "content": prompt}]
+    gateway_chat.mark_cache_points(or_msgs)
+    assert or_msgs[0]["content"] == [
+        {"type": "text", "text": sensor.SYSTEM, "cache_control": {"type": "ephemeral"}}
+    ]
+    assert or_msgs[1]["content"] == [
+        {
+            "type": "text",
+            "text": "## Request\nFix it\n\n## Diff\n+x = 1",
+            "cache_control": {"type": "ephemeral"},
+        },
+        {"type": "text", "text": f"{sensor.TASK_MARKER}Look for bugs."},
+    ]
     # What "Also look for" finds is reported as a bug, even with Bugs unchecked.
     custom = {"categories": ["security"], "extra": "Flag every schema migration."}
     migration = {**LOOSENED, "category": "bug", "evidence": {"source": "commands", "quote": ["ALTER TABLE"]}}
@@ -472,6 +501,7 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     [request] = [call[-1].content for call in seen if "## Request" in str(call[-1].content)]
     assert "tests/test_eval.py:2" in request
     assert (folder / "tests" / "test_eval.py").read_text() == THRESHOLD
+    await assert_decoupled_alignment_and_bug_cache(services, services.sensor._thread_for(finding["run_id"]))
 
 
 def assert_reported_fix_statuses(reviewer, owner, thread_id, stray_id):
@@ -513,3 +543,66 @@ def assert_reported_fix_statuses(reviewer, owner, thread_id, stray_id):
     assert repaired["status"] == "resolved"
     assert reviewer.finding(thread_id, saved_incident["id"])["status"] == "open"
     assert reviewer.finding(thread_id, stray_id)["status"] == "open"
+
+
+async def assert_decoupled_alignment_and_bug_cache(services, owner):
+    """Experimental mid-turn BugFinder reuses Alignment's exact cached prefix, never runs at turn
+    end, and is failure-isolated from Alignment."""
+    before = dict(services.sensor.settings())
+    saved_events = dict(services.sensor.event_marks)
+    saved_changes = dict(services.sensor.change_marks)
+    try:
+        services.sensor.save_settings(
+            {**before, "enabled": True, "timing": "working", "categories": list(sensor.CATEGORIES)}
+        )
+        seen_calls, seen_threads = [], []
+        replies = [
+            sensor_reply([]),
+            sensor_reply(
+                [
+                    {
+                        **LOOSENED,
+                        "category": "bug",
+                        "title": "Off-by-one in loader",
+                        "evidence": {
+                            "source": "diff",
+                            "path": "tests/test_eval.py",
+                            "quote": ["assert accuracy() >= 0.5"],
+                        },
+                    }
+                ]
+            ),
+            sensor_reply([]),
+        ]
+
+        class Spy(ScriptedModel):
+            async def _agenerate(self, messages, **kwargs):
+                seen_calls.append(list(messages))
+                seen_threads.append((ensure_config().get("configurable") or {}).get("thread_id"))
+                return await super()._agenerate(messages, **kwargs)
+
+        services.models.chat_model = lambda _m, **_k: Spy(script=replies.pop(0))
+        services.sensor.change_marks.pop(owner["run"]["id"], None)
+        services.sensor.event_marks.pop(owner["run"]["id"], None)
+        await services.sensor.review(owner, final=False)
+        assert len(seen_calls) == 2
+        assert seen_calls[0][0].content == sensor.SYSTEM == seen_calls[1][0].content
+        assert seen_threads[0] == seen_threads[1] == f"sensor-{owner['id']}"
+        align_split = sensor.split_cache_prefix(str(seen_calls[0][1].content))
+        bug_split = sensor.split_cache_prefix(str(seen_calls[1][1].content))
+        assert align_split is not None and bug_split is not None
+        assert align_split[0] == bug_split[0]
+        assert "- bug:" not in align_split[1] and "- bug:" in bug_split[1]
+
+        # Finished turns (`final=True`) run Alignment only: zero BugFinder calls start.
+        services.sensor.change_marks.pop(owner["run"]["id"], None)
+        await services.sensor.review(owner, final=True)
+        assert len(seen_calls) == 3
+        end_split = sensor.split_cache_prefix(str(seen_calls[2][1].content))
+        assert end_split is not None and "- bug:" not in end_split[1]
+    finally:
+        services.sensor.event_marks.clear()
+        services.sensor.event_marks.update(saved_events)
+        services.sensor.change_marks.clear()
+        services.sensor.change_marks.update(saved_changes)
+        services.sensor.save_settings(before)

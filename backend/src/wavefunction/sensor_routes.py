@@ -30,7 +30,7 @@ def register_sensor_routes(app, get_services, authorize) -> None:
     def update_sensor_settings(payload: SensorSettingsUpdate) -> dict[str, Any]:
         if payload.enabled and payload.model is None:
             raise HTTPException(422, "Pick a model for Sensor first.")
-        if payload.enabled and not payload.categories:
+        if payload.enabled and not payload.categories and not payload.extra.strip():
             raise HTTPException(422, "Pick at least one thing for Sensor to look for.")
         settings = payload.model_dump()
         if payload.model is not None:

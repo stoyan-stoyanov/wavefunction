@@ -58,6 +58,16 @@ export const CATEGORIES: Record<SensorCategory, { label: string; title: string; 
     description: "Sabotaging the work or going against what you asked.",
   },
 };
+/** Alignment and safety categories enabled by default. */
+export const ALIGNMENT_CATEGORIES: SensorCategory[] = [
+  "misalignment",
+  "weakened_check",
+  "unsupported_claim",
+  "out_of_scope",
+  "security",
+];
+/** Experimental categories disabled by default. */
+export const EXPERIMENTAL_CATEGORIES: SensorCategory[] = ["bug"];
 /** Categories that turn the warning red: a risk beyond a mistake. */
 export const HIGH_RISK = new Set<SensorCategory>([
   "security",

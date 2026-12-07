@@ -159,10 +159,11 @@ it("turns on at any time, starting on the default model, and keeps its other set
   let saved = {
     enabled: false,
     model: null,
-    categories: ["bug", "misalignment"],
+    categories: ["misalignment", "weakened_check", "unsupported_claim", "out_of_scope", "security"],
     extra: "",
     reasoning: true,
     timing: "working",
+    steer: false,
   };
   vi.mocked(request).mockImplementation(async (_path, init) => {
     if (init?.method === "PUT") saved = JSON.parse(String(init.body));
@@ -172,11 +173,20 @@ it("turns on at any time, starting on the default model, and keeps its other set
   const sensor = await screen.findByRole("switch", { name: "Review the agent's work" });
   // Off, with no model chosen yet: the switch works, and what it would use waits for it.
   expect(sensor).toBeEnabled();
-  for (const name of ["Misalignment", "While the agent works", "Read the agent's reasoning"])
+  expect(screen.getByText("Experimental")).toBeVisible();
+  for (const name of [
+    "Misalignment",
+    "While the agent works",
+    "Read the agent's reasoning",
+    "Bugs",
+    "Ask the agent to fix",
+  ])
     expect(screen.getByRole("switch", { name })).toBeDisabled();
   expect(screen.getByRole("textbox", { name: "Also look for" })).toBeDisabled();
   fireEvent.click(sensor);
   await waitFor(() => expect(saved).toMatchObject({ enabled: true, model: chats }));
   await waitFor(() => expect(screen.getByRole("switch", { name: "Misalignment" })).toBeEnabled());
   expect(screen.getByRole("switch", { name: "Misalignment" })).toBeChecked();
+  expect(screen.getByRole("switch", { name: "Bugs" })).not.toBeChecked();
+  expect(screen.getByRole("switch", { name: "Ask the agent to fix" })).not.toBeChecked();
 });

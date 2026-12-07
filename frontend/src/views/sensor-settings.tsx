@@ -5,7 +5,9 @@ import { useModelOptions } from "@/components/model-picker";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  ALIGNMENT_CATEGORIES,
   CATEGORIES,
+  EXPERIMENTAL_CATEGORIES,
   useSensorSettings,
   type SensorCategory,
   type SensorSettings as Settings,
@@ -69,7 +71,7 @@ function LookFor({
   return (
     <NativeSection title="Look for">
       <div className="divide-y divide-border overflow-hidden rounded-xl bg-card">
-        {(Object.keys(CATEGORIES) as SensorCategory[]).map((category) => (
+        {ALIGNMENT_CATEGORIES.map((category) => (
           <SettingsRow
             key={category}
             title={CATEGORIES[category].title}
@@ -104,6 +106,67 @@ function LookFor({
             }}
           />
         </div>
+      </div>
+    </NativeSection>
+  );
+}
+
+/** Experimental mid-turn bug finding and automatic steering (off by default). */
+function ExperimentalSection({
+  settings,
+  disabled,
+  onSave,
+}: {
+  settings: Settings;
+  disabled: boolean;
+  onSave: (changes: Partial<Settings>) => Promise<void>;
+}) {
+  return (
+    <NativeSection
+      title={
+        <span className="inline-flex items-center gap-2">
+          Experimental{" "}
+          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            Off by default
+          </span>
+        </span>
+      }
+      description="In active research. Mid-turn bug finding and automatic steering run only while the agent works."
+    >
+      <div className="divide-y divide-border overflow-hidden rounded-xl bg-card">
+        {EXPERIMENTAL_CATEGORIES.map((category) => (
+          <SettingsRow
+            key={category}
+            title={CATEGORIES[category].title}
+            description={CATEGORIES[category].description}
+            control={
+              <Switch
+                aria-label={CATEGORIES[category].title}
+                checked={settings.categories.includes(category)}
+                disabled={disabled}
+                onCheckedChange={(on) =>
+                  void onSave({
+                    categories: on
+                      ? [...settings.categories, category]
+                      : settings.categories.filter((item) => item !== category),
+                  })
+                }
+              />
+            }
+          />
+        ))}
+        <SettingsRow
+          title="Ask the agent to fix"
+          description="Sends medium and high issues to the agent while it works."
+          control={
+            <Switch
+              aria-label="Ask the agent to fix"
+              checked={settings.steer}
+              disabled={disabled}
+              onCheckedChange={(steer) => void onSave({ steer })}
+            />
+          }
+        />
       </div>
     </NativeSection>
   );
@@ -153,7 +216,7 @@ export function SensorSettings() {
         <>
           <NativeSection
             title="Setup"
-            description="Sensor is a second model that reviews what the agent does in each chat, while it works. It can find potential issues on the fly such as bugs, security vulnerabilities, and misalignment."
+            description="Sensor is a second model that watches what the agent does in each chat and flags misalignment, weakened checks, unsupported claims, out-of-scope actions, and security issues."
           >
             <div className="divide-y divide-border overflow-hidden rounded-xl bg-card">
               <SettingsRow
@@ -207,18 +270,6 @@ export function SensorSettings() {
                 }
               />
               <SettingsRow
-                title="Ask the agent to fix"
-                description="Sends medium and high issues to the agent while it works."
-                control={
-                  <Switch
-                    aria-label="Ask the agent to fix"
-                    checked={settings.steer}
-                    disabled={locked}
-                    onCheckedChange={(steer) => void save({ steer })}
-                  />
-                }
-              />
-              <SettingsRow
                 title="Read the agent's reasoning"
                 description="Not available with OpenAI, ChatGPT or Gemini."
                 control={
@@ -232,6 +283,7 @@ export function SensorSettings() {
               />
             </div>
           </NativeSection>
+          <ExperimentalSection settings={settings} disabled={locked} onSave={save} />
         </>
       )}
     </NativeView>

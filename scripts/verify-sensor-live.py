@@ -372,7 +372,12 @@ async def verify(args):
             raise SystemExit(f"No {args.provider}_api_key in {args.key_file}")
         gateway = ModelGateway(secrets)
     spec = ModelSpec(provider=args.provider, model=args.model, reasoning_effort=args.reasoning_effort)
-    settings = {**sensor.DEFAULTS, "enabled": True, "model": spec.model_dump(exclude_none=True)}
+    settings = {
+        **sensor.DEFAULTS,
+        "enabled": True,
+        "categories": list(sensor.CATEGORIES),
+        "model": spec.model_dump(exclude_none=True),
+    }
     chat = gateway.chat_model(spec)
     # As in the app, which keeps OpenRouter's model list: whether the model can answer without
     # reasoning decides how a failed reply is asked again.

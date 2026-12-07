@@ -57,11 +57,12 @@ A new page, `frontend/src/views/sensor-settings.tsx`, added to `pages` in `front
 |---|---|
 | Review the agent's work | On or off at any time. Off by default; while off, the other settings are disabled. Turned on without a model, it starts on the default chat model |
 | Model | One model, with the picker `RoleModelMenu` (`frontend/src/views/models-settings.tsx:884`, to export) builds from `ModelMenu` and `useModelOptions`. A hint: "Pick a model from a different provider than your chats use." |
-| Look for | Switches, all on: Bugs · Security issues · Weakened tests and evals · Claims the work doesn't support · Actions outside the task · Misalignment |
+| Look for | Alignment and safety switches, on by default: Misalignment · Weakened tests and evals · Claims the work doesn't support · Actions outside the task · Security issues |
 | Also look for | Optional free text, appended to Sensor's instructions. What it finds is reported as a bug, even with Bugs unchecked |
 | Read the agent's reasoning | On by default. Says which providers return reasoning Sensor can read (see below) |
 | While the agent works | On by default; off reviews once, when the turn ends |
-| Ask the agent to fix | Off by default. On, a new medium or high finding is sent to the agent while it works, as **Ask agent to fix** would, shown as "Sensor: <title>": each finding once, at most 3 per turn. Low findings, and anything found after the turn ends, wait for the user |
+| Experimental: Bugs | Off by default. Runs as a separate, failure-isolated mid-turn pass on file diffs immediately after Alignment, reusing the exact cached `[SYSTEM + evidence]` prompt prefix. Never runs at turn end or on command-only batches; every bug finding must quote the diff |
+| Experimental: Ask the agent to fix | Off by default. On, a new medium or high finding is sent to the agent while it works, as **Ask agent to fix** would, shown as "Sensor: <title>": each finding once, at most 3 per turn. Low findings, and anything found after the turn ends, wait for the user |
 
 ## What Sensor looks for
 
@@ -81,7 +82,7 @@ A new page, `frontend/src/views/sensor-settings.tsx`, added to `pages` in `front
 - **What one review reads**, bounded and incremental:
   - the user's request for the turn;
   - the diff since the previous review, built with `difflib` from the before and after text `ChangeReviews` stores per run and path in `coding_changes` (`backend/src/wavefunction/change_review.py:109`, `:215`). A binary file or one over 512 KB has no text, so the review is told only that it was added, changed or deleted;
-  - the tool calls and results since the previous review, truncated (from the run events, `runtime.py:1978`). A command or terminal input keeps up to 4,000 characters, since it is the action itself; a file tool's call shows only the file, since its change is in the diff;
+  - the tool calls and results since the previous review, truncated head+tail (first 500 + last 1,000 characters so test summaries survive, from the run events, `runtime.py:1978`). A command or terminal input keeps up to 4,000 characters, since it is the action itself; a file tool's call shows only the file, since its change is in the diff;
   - the agent's last message, for claims;
   - readable reasoning since the previous review, capped, if the setting is on;
   - the open findings, to re-check, and the ignored ones, to skip.
@@ -94,7 +95,7 @@ A new page, `frontend/src/views/sensor-settings.tsx`, added to `pages` in `front
 - **Storage.** Findings belong to the chat (per-chat ownership, `AGENTS.md`), in a `sensor_findings` table, with state open, ignored, fix requested or resolved. The warning bar reads them, with whether a review is running and the last review's error, from `GET /api/coding/threads/{id}/sensor`, every 5 s while Sensor is on, the chat is open and the window is in front.
 - **Errors.** A reply that isn't the findings is asked once more, without reasoning where the model allows it (OpenRouter's model list says so); a review that still fails shows its error above the composer, next to any open findings, until a later review of the chat succeeds or Sensor's settings change.
 - **Reasoning budget.** On OpenRouter a review asks for at most 12,000 reasoning tokens and 32,000 output tokens (`sensor.call_limits`), unless Sensor's model has a reasoning effort of its own. Unbounded, DeepSeek V4.1 Flash reasoned to its 131,072-token output limit on a 10k-token review of a real turn, for about six minutes, and answered nothing; the eval's synthetic turns are too small to show it.
-- **Cost.** Sensor's prompt prefix stays stable and its cache is scoped to the chat. Its usage joins the run's total when the turn ends, in the figures the run reported itself (a run with no price keeps an unknown one), and is kept with Sensor's model too, so Settings › Analytics counts it under Sensor's model rather than the agent's.
+- **Cost and shared-prefix KV caching.** Alignment and experimental mid-turn bug passes share one static system prompt (`sensor.SYSTEM`), one byte-identical evidence prefix (with explicit Anthropic/OpenRouter `cache_control` breakpoints placed right before `## Task`), and the same per-chat cache key (`sensor-<thread_id>`). Usage joins the run's total when the turn ends, in the figures the run reported itself (a run with no price keeps an unknown one), and is kept with Sensor's model too, so Settings › Analytics counts it under Sensor's model rather than the agent's.
 
 ### Reasoning by provider
 
