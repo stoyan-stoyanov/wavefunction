@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { CookieSettings } from "@/components/analytics-consent";
 import { DownloadLink, StarLink } from "@/components/download-link";
 import { AppleIcon, GitHubIcon } from "@/components/icons";
+import { MobileMenu } from "@/components/mobile-menu";
 import { site } from "@/lib/site";
 
 // The parts every page shares: the page width, the header, the footer and the main buttons.
@@ -106,6 +107,7 @@ export function Nav({ logoHref = "/" }: { logoHref?: string }) {
         <div className="ml-auto flex items-center gap-2 md:ml-0">
           <Star size="sm" place="header" />
           <Download size="sm" />
+          <MobileMenu items={SECTIONS} />
         </div>
       </Container>
     </header>
