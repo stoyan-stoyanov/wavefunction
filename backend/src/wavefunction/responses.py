@@ -1043,7 +1043,9 @@ class ThemeStylesheet(TypedDict):
 
 # Sensor
 
-SensorCategory = Literal["bug", "security", "weakened_check", "unsupported_claim", "out_of_scope"]
+SensorCategory = Literal[
+    "bug", "security", "weakened_check", "unsupported_claim", "out_of_scope", "misalignment"
+]
 
 
 class SensorSettings(TypedDict):
@@ -1053,9 +1055,11 @@ class SensorSettings(TypedDict):
     extra: str
     reasoning: bool
     timing: Literal["working", "turn_end"]
+    # Send new medium and high findings to the agent while it works, as Ask agent to fix does.
+    steer: bool
 
 
-class SensorEvidence(TypedDict):
+class SensorEvidencePart(TypedDict):
     """What a finding is about: diff hunks of one file, or an excerpt of commands, reasoning or the
     agent's last message."""
 
@@ -1065,6 +1069,10 @@ class SensorEvidence(TypedDict):
     quote: list[str]
     diff: NotRequired[str]
     excerpt: NotRequired[str]
+
+
+class SensorEvidence(SensorEvidencePart):
+    supports: NotRequired[list[SensorEvidencePart]]
 
 
 class SensorFinding(TypedDict):

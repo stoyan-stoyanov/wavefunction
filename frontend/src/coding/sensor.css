@@ -1,4 +1,45 @@
 /* Sensor's warning on top of the composer, and its findings over the transcript. */
+/* Sensor's state in the line under the composer. */
+.sensor-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.sensor-status svg {
+  width: 11px;
+  height: 11px;
+}
+.sensor-status.ok {
+  color: var(--success, var(--muted-foreground));
+}
+.sensor-status.warn {
+  color: var(--warning);
+}
+.sensor-status.high {
+  color: var(--destructive);
+}
+.sensor-status-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  animation: sensor-pulse 1.6s ease-in-out infinite;
+}
+@keyframes sensor-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sensor-status-pulse {
+    animation: none;
+  }
+}
 .composer-wrap.sensor-bar-wrap {
   padding-bottom: 8px;
 }

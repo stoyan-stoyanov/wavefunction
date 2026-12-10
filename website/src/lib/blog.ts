@@ -3,10 +3,18 @@ import type { Metadata } from "next";
 // Every post, newest first. The blog index and the sitemap read this list.
 export const POSTS = [
   {
-    path: "/blog/parallel-execution",
-    title: "How parallel helpers work in Wavefunction, and how we optimized them",
+    path: "/blog/openbotpolice",
+    title: "Open Bot Police: Make sure your agents stay aligned",
     description:
-      "What happens when you send a second task while the first one is still running: helpers, worktrees, locks, steering and prompt caching, and the measurements behind each fix.",
+      "How Open Bot Police (available as a standalone desktop app and built into Wavefunction) monitors coding agents in the background, our 300-task alignment benchmark across 35 models, and a live 187-subagent audit.",
+    date: "2026-12-09",
+    readTime: "15 min read",
+  },
+  {
+    path: "/blog/parallel-execution",
+    title: "Steering multiple agents in real time to speed up development",
+    description:
+      "How Wavefunction spins up parallel subagents, forwards your corrections mid-run, and keeps them fast.",
     date: "2026-11-26",
     readTime: "9 min read",
   },

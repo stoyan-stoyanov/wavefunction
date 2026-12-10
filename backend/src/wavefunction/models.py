@@ -5,6 +5,7 @@ import logging
 import re
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextvars import ContextVar
+from functools import lru_cache
 from typing import Any
 from urllib.parse import urlparse
 
@@ -26,6 +27,60 @@ from .ollama_provider import DEFAULT_OLLAMA_URL, ollama_context_window
 from .reasoning import reasoning_efforts, reasoning_kwargs, validate_reasoning
 from .secrets import SecretBackend
 from .spec_common import ModelSpec
+
+# Delimiter between Sensor's cacheable evidence prefix and task-specific instructions suffix.
+SENSOR_TASK_MARKER = "\n\n## Task\n"
+ANTHROPIC_CACHE_POINT = {"type": "ephemeral"}
+
+
+def split_cache_prefix(text: str) -> tuple[str, str] | None:
+    """Splits a Sensor review message into `(evidence_prefix, task_suffix)` for cache breakpoints."""
+    index = text.find(SENSOR_TASK_MARKER)
+    if index < 0:
+        return None
+    return text[:index], text[index:]
+
+
+def mark_evidence_cache_point(messages: list[dict[str, Any]]) -> bool:
+    """Marks a Sensor review's shared evidence prefix before `## Task` with Anthropic's breakpoint."""
+    for message in messages:
+        if message.get("role") == "user" and isinstance(message.get("content"), str):
+            split = split_cache_prefix(message["content"])
+            if split and split[0]:
+                prefix, suffix = split
+                message["content"] = [
+                    {"type": "text", "text": prefix, "cache_control": ANTHROPIC_CACHE_POINT},
+                    {"type": "text", "text": suffix},
+                ]
+                return True
+    return False
+
+
+@lru_cache(maxsize=1)
+def _chat_anthropic_cls() -> type:
+    from langchain_anthropic import ChatAnthropic
+
+    class ChatAnthropicDirect(ChatAnthropic):
+        """Anthropic's Messages API with explicit breakpoints on Sensor's shared evidence prefix."""
+
+        def _get_request_payload(
+            self, input_: Any, *, stop: list[str] | None = None, **kwargs: Any
+        ) -> dict[str, Any]:
+            payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+            messages = payload.get("messages")
+            if (
+                isinstance(messages, list)
+                and mark_evidence_cache_point(messages)
+                and isinstance(payload.get("system"), str)
+                and payload["system"]
+            ):
+                payload["system"] = [
+                    {"type": "text", "text": payload["system"], "cache_control": ANTHROPIC_CACHE_POINT}
+                ]
+            return payload
+
+    return ChatAnthropicDirect
+
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 VERCEL_GATEWAY_BASE_URL = "https://ai-gateway.vercel.sh/v1"
@@ -714,8 +769,6 @@ class ModelGateway:
         api_key = self.secrets.get("anthropic_api_key")
         if not api_key:
             raise RuntimeError("Connect an Anthropic API key before using this model")
-        from langchain_anthropic import ChatAnthropic
-
         known = self.capabilities().get("anthropic", {}).get(model.model, {})
         betas, extra = [], {}
         # Unknown models (the catalogue not read yet) are taken to be current ones, which all
@@ -727,15 +780,15 @@ class ModelGateway:
             }
             betas.append("thinking-binding-controls-2026-08-01")
         output_tokens = max_tokens if max_tokens is not None else model.max_tokens
-        return ChatAnthropic(
-            model=model.model,  # type: ignore[call-arg]
+        return _chat_anthropic_cls()(
+            model=model.model,
             api_key=api_key,
-            max_tokens=output_tokens or known.get("max_output_tokens") or 64000,  # type: ignore[call-arg]
+            max_tokens=output_tokens or known.get("max_output_tokens") or 64000,
             streaming=True,
             stream_usage=True,
             betas=betas or None,
-            model_kwargs={"cache_control": {"type": "ephemeral"}},
-            default_request_timeout=300,  # type: ignore[call-arg]
+            model_kwargs={"cache_control": ANTHROPIC_CACHE_POINT},
+            default_request_timeout=300,
             max_retries=max_retries,
             **extra,
             **reasoning_kwargs("anthropic", model.reasoning_effort),

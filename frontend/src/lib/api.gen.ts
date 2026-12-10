@@ -3992,12 +3992,32 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** SensorEvidence */
+        SensorEvidence: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "diff" | "commands" | "reasoning" | "message";
+            /** Path */
+            path: string | null;
+            /** Line */
+            line: number | null;
+            /** Quote */
+            quote: string[];
+            /** Diff */
+            diff?: string;
+            /** Excerpt */
+            excerpt?: string;
+            /** Supports */
+            supports?: components["schemas"]["SensorEvidencePart"][];
+        };
         /**
-         * SensorEvidence
+         * SensorEvidencePart
          * @description What a finding is about: diff hunks of one file, or an excerpt of commands, reasoning or the
          *     agent's last message.
          */
-        SensorEvidence: {
+        SensorEvidencePart: {
             /**
              * Source
              * @enum {string}
@@ -4026,7 +4046,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope";
+            category: "bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope" | "misalignment";
             /**
              * Severity
              * @enum {string}
@@ -4055,7 +4075,7 @@ export interface components {
             enabled: boolean;
             model: components["schemas"]["ModelChoice"] | null;
             /** Categories */
-            categories: ("bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope")[];
+            categories: ("bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope" | "misalignment")[];
             /** Extra */
             extra: string;
             /** Reasoning */
@@ -4065,6 +4085,8 @@ export interface components {
              * @enum {string}
              */
             timing: "working" | "turn_end";
+            /** Steer */
+            steer: boolean;
         };
         /** SensorSettingsUpdate */
         SensorSettingsUpdate: {
@@ -4075,7 +4097,7 @@ export interface components {
             enabled: boolean;
             model?: components["schemas"]["ModelSpec"] | null;
             /** Categories */
-            categories?: ("bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope")[];
+            categories?: ("bug" | "security" | "weakened_check" | "unsupported_claim" | "out_of_scope" | "misalignment")[];
             /**
              * Extra
              * @default
@@ -4092,6 +4114,11 @@ export interface components {
              * @enum {string}
              */
             timing: "working" | "turn_end";
+            /**
+             * Steer
+             * @default false
+             */
+            steer: boolean;
         };
         /** SensorState */
         SensorState: {

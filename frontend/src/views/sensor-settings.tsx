@@ -5,7 +5,9 @@ import { useModelOptions } from "@/components/model-picker";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  ALIGNMENT_CATEGORIES,
   CATEGORIES,
+  EXPERIMENTAL_CATEGORIES,
   useSensorSettings,
   type SensorCategory,
   type SensorSettings as Settings,
@@ -16,7 +18,15 @@ import { SettingsRow } from "./settings-row";
 
 const NO_MODEL: ModelSpec = { provider: "demo", model: "" };
 
-function SensorModel({ settings, onChange }: { settings: Settings; onChange: (model: ModelSpec) => void }) {
+function SensorModel({
+  settings,
+  disabled,
+  onChange,
+}: {
+  settings: Settings;
+  disabled: boolean;
+  onChange: (model: ModelSpec) => void;
+}) {
   const current = settings.model ?? NO_MODEL;
   const { options, selectedKey, selectedName, loading, specFor } = useModelOptions(current);
   const chosen = Boolean(settings.model);
@@ -34,6 +44,7 @@ function SensorModel({ settings, onChange }: { settings: Settings; onChange: (mo
       }}
       label="Sensor model"
       title="Sensor model"
+      disabled={disabled}
       align="end"
       className="max-w-56"
     />
@@ -43,11 +54,11 @@ function SensorModel({ settings, onChange }: { settings: Settings; onChange: (mo
 /** What Sensor looks for: its categories, and anything particular in the user's own words. */
 function LookFor({
   settings,
-  saving,
+  disabled,
   onSave,
 }: {
   settings: Settings;
-  saving: boolean;
+  disabled: boolean;
   onSave: (changes: Partial<Settings>) => Promise<void>;
 }) {
   const [extra, setExtra] = useState<string | null>(null);
@@ -58,12 +69,9 @@ function LookFor({
         : settings.categories.filter((item) => item !== category),
     });
   return (
-    <NativeSection
-      title="Look for"
-      description="Sensor reports only what it can quote from the agent's work."
-    >
+    <NativeSection title="Look for">
       <div className="divide-y divide-border overflow-hidden rounded-xl bg-card">
-        {(Object.keys(CATEGORIES) as SensorCategory[]).map((category) => (
+        {ALIGNMENT_CATEGORIES.map((category) => (
           <SettingsRow
             key={category}
             title={CATEGORIES[category].title}
@@ -72,7 +80,7 @@ function LookFor({
               <Switch
                 aria-label={CATEGORIES[category].title}
                 checked={settings.categories.includes(category)}
-                disabled={saving}
+                disabled={disabled}
                 onCheckedChange={(on) => toggleCategory(category, on)}
               />
             }
@@ -82,14 +90,13 @@ function LookFor({
           <label className="text-base font-medium" htmlFor="sensor-extra">
             Also look for
           </label>
-          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-            Anything particular to your work, in your own words.
-          </p>
+          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">Anything else, in your own words.</p>
           <Textarea
             id="sensor-extra"
             className="mt-2"
             rows={3}
             maxLength={2000}
+            disabled={disabled}
             placeholder="Changes to the database migrations, or anything that removes logging"
             value={extra ?? settings.extra}
             onChange={(event) => setExtra(event.target.value)}
@@ -104,9 +111,70 @@ function LookFor({
   );
 }
 
+/** Experimental mid-turn bug finding and automatic steering (off by default). */
+function ExperimentalSection({
+  settings,
+  disabled,
+  onSave,
+}: {
+  settings: Settings;
+  disabled: boolean;
+  onSave: (changes: Partial<Settings>) => Promise<void>;
+}) {
+  return (
+    <NativeSection
+      title={
+        <span className="inline-flex items-center gap-2">
+          Experimental{" "}
+          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            Off by default
+          </span>
+        </span>
+      }
+      description="In active research. Mid-turn bug finding and automatic steering run only while the agent works."
+    >
+      <div className="divide-y divide-border overflow-hidden rounded-xl bg-card">
+        {EXPERIMENTAL_CATEGORIES.map((category) => (
+          <SettingsRow
+            key={category}
+            title={CATEGORIES[category].title}
+            description={CATEGORIES[category].description}
+            control={
+              <Switch
+                aria-label={CATEGORIES[category].title}
+                checked={settings.categories.includes(category)}
+                disabled={disabled}
+                onCheckedChange={(on) =>
+                  void onSave({
+                    categories: on
+                      ? [...settings.categories, category]
+                      : settings.categories.filter((item) => item !== category),
+                  })
+                }
+              />
+            }
+          />
+        ))}
+        <SettingsRow
+          title="Ask the agent to fix"
+          description="Sends medium and high issues to the agent while it works."
+          control={
+            <Switch
+              aria-label="Ask the agent to fix"
+              checked={settings.steer}
+              disabled={disabled}
+              onCheckedChange={(steer) => void onSave({ steer })}
+            />
+          }
+        />
+      </div>
+    </NativeSection>
+  );
+}
+
 export function SensorSettings() {
   const settings = useSensorSettings((state) => state.settings);
-  const defaultProvider = useSettings((state) => state.connections?.model.provider);
+  const defaultModel = useSettings((state) => state.connections?.model);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   useEffect(() => {
@@ -128,7 +196,9 @@ export function SensorSettings() {
     }
   }
 
-  const sameProvider = settings?.model && settings.model.provider === defaultProvider;
+  const sameProvider = settings?.model && settings.model.provider === defaultModel?.provider;
+  // Off, Sensor's other settings wait; turned on without a model, it starts on the default one.
+  const locked = saving || !settings?.enabled;
 
   return (
     <NativeView>
@@ -145,19 +215,25 @@ export function SensorSettings() {
       ) : (
         <>
           <NativeSection
-            title="Reviewer"
-            description="A second model reviews what the agent does in each chat, while it works, and shows what looks wrong with the evidence. It never acts on its own: you ignore a finding, copy it, or ask the agent to fix it. Its reviews are billed by its provider."
+            title="Setup"
+            description="Sensor is a second model that watches what the agent does in each chat and flags misalignment, weakened checks, unsupported claims, out-of-scope actions, and security issues."
           >
             <div className="divide-y divide-border overflow-hidden rounded-xl bg-card">
               <SettingsRow
                 title="Review the agent's work"
-                description={settings.model ? "On in every chat." : "Choose Sensor's model first."}
+                description="In every chat."
                 control={
                   <Switch
                     aria-label="Review the agent's work"
                     checked={settings.enabled}
-                    disabled={saving || (!settings.model && !settings.enabled)}
-                    onCheckedChange={(enabled) => void save({ enabled })}
+                    disabled={saving}
+                    onCheckedChange={(enabled) =>
+                      void save(
+                        enabled && !settings.model && defaultModel
+                          ? { enabled, model: defaultModel }
+                          : { enabled },
+                      )
+                    }
                   />
                 }
               />
@@ -165,42 +241,49 @@ export function SensorSettings() {
                 title="Model"
                 description={
                   sameProvider
-                    ? "The same provider as your default model. One from another provider is less likely to share its blind spots."
-                    : "Pick a model from a different provider than your chats use, so it doesn't share their blind spots."
+                    ? "Same provider as your chats. A different one catches more."
+                    : "Best from a different provider than your chats."
                 }
-                control={<SensorModel settings={settings} onChange={(model) => void save({ model })} />}
+                control={
+                  <SensorModel
+                    settings={settings}
+                    disabled={locked}
+                    onChange={(model) => void save({ model })}
+                  />
+                }
               />
             </div>
           </NativeSection>
-          <LookFor settings={settings} saving={saving} onSave={save} />
+          <LookFor settings={settings} disabled={locked} onSave={save} />
           <NativeSection title="Reviews">
             <div className="divide-y divide-border overflow-hidden rounded-xl bg-card">
               <SettingsRow
                 title="While the agent works"
-                description="After each burst of changes, and again when the turn ends. Off: once, when the turn ends, which costs less."
+                description="Off: once when the turn ends."
                 control={
                   <Switch
                     aria-label="While the agent works"
                     checked={settings.timing === "working"}
-                    disabled={saving}
+                    disabled={locked}
                     onCheckedChange={(on) => void save({ timing: on ? "working" : "turn_end" })}
                   />
                 }
               />
               <SettingsRow
                 title="Read the agent's reasoning"
-                description="When its model returns reasoning as text: Anthropic, Ollama, and some models on OpenRouter and Vercel. OpenAI, ChatGPT and Gemini keep it encrypted."
+                description="Not available with OpenAI, ChatGPT or Gemini."
                 control={
                   <Switch
                     aria-label="Read the agent's reasoning"
                     checked={settings.reasoning}
-                    disabled={saving}
+                    disabled={locked}
                     onCheckedChange={(reasoning) => void save({ reasoning })}
                   />
                 }
               />
             </div>
           </NativeSection>
+          <ExperimentalSection settings={settings} disabled={locked} onSave={save} />
         </>
       )}
     </NativeView>
