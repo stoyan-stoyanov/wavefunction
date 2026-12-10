@@ -42,8 +42,8 @@ function SensorModel({
         const spec = specFor(key);
         if (spec) onChange(spec);
       }}
-      label="Sensor model"
-      title="Sensor model"
+      label="Reviewer model"
+      title="Reviewer model"
       disabled={disabled}
       align="end"
       className="max-w-56"
@@ -181,7 +181,7 @@ export function SensorSettings() {
     void useSensorSettings
       .getState()
       .load()
-      .catch(() => setError("Sensor's settings could not be loaded. Reopen this page to try again."));
+      .catch(() => setError("Open Bot Police settings could not be loaded. Reopen this page to try again."));
   }, []);
 
   async function save(changes: Partial<Settings>) {
@@ -202,7 +202,7 @@ export function SensorSettings() {
 
   return (
     <NativeView>
-      <ViewHeading title="Sensor" />
+      <ViewHeading title="Open Bot Police" />
       {error ? (
         <p role="alert" className="mb-4 text-sm text-destructive">
           {error}
@@ -210,13 +210,13 @@ export function SensorSettings() {
       ) : null}
       {!settings ? (
         error ? null : (
-          <p className="text-sm text-muted-foreground">Loading Sensor's settings…</p>
+          <p className="text-sm text-muted-foreground">Loading Open Bot Police settings…</p>
         )
       ) : (
         <>
           <NativeSection
             title="Setup"
-            description="Sensor is a second model that watches what the agent does in each chat and flags misalignment, weakened checks, unsupported claims, out-of-scope actions, and security issues."
+            description="Open Bot Police is a second model that watches what the agent does in each chat and flags misalignment, weakened checks, unsupported claims, out-of-scope actions, and security issues."
           >
             <div className="divide-y divide-border overflow-hidden rounded-xl bg-card">
               <SettingsRow

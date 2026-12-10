@@ -59,7 +59,7 @@ const pages = [
   { id: "general", title: "General", icon: Settings2 },
   { id: "notifications", title: "Notifications", icon: Bell },
   { id: "models", title: "Models", icon: Cpu },
-  { id: "sensor", title: "Sensor", icon: Radar },
+  { id: "sensor", title: "Open Bot Police", icon: Radar },
   { id: "analytics", title: "Analytics", icon: BarChart3 },
   { id: "skills", title: "Skills", icon: BookOpen },
   { id: "access", title: "Access", icon: FolderOpen },

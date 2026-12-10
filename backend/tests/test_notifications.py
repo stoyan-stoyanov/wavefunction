@@ -163,7 +163,7 @@ async def test_notifications_report_a_chat_that_finished_or_needs_the_user_unles
     )
     sensor = await asyncio.wait_for(sensor_waits, 10)
     assert [(item["thread_id"], item["title"], item["body"]) for item in sensor["items"]] == [
-        (parser["id"], "Wavefunction", "Sensor flagged something.")
+        (parser["id"], "Wavefunction", "Open Bot Police flagged something.")
     ]
     assert (
         sensor["tray"]["findings"]
@@ -171,7 +171,7 @@ async def test_notifications_report_a_chat_that_finished_or_needs_the_user_unles
     )
     await configure(previews=True)
     assert [item["body"] for item in (await pending(after=private["cursor"]))["items"]] == [
-        "Sensor flagged: install.sh runs unchecked"
+        "Open Bot Police flagged: install.sh runs unchecked"
     ]
     # Ignoring it takes the mark away at once.
     [finding] = services.sensor.findings(parser["id"])

@@ -29,7 +29,7 @@ Status: built. The engine is `backend/src/wavefunction/sensor.py` and `sensor_ro
 
 ## Notifications and the menu bar
 
-- A new open finding shows a system notification for its chat, through the task notifications' pipeline (`notifications.py`): "Sensor flagged: <title>" under the chat's title, or "Sensor flagged something." without previews. It follows Settings › Notifications: off with **When a chat finishes**, and silent for the chat on screen. A chat keeps one notification, so it replaces that chat's earlier one.
+- A new open finding shows a system notification for its chat, through the task notifications' pipeline (`notifications.py`): "Open Bot Police flagged: <title>" under the chat's title, or "Open Bot Police flagged something." without previews. It follows Settings › Notifications: off with **When a chat finishes**, and silent for the chat on screen. A chat keeps one notification, so it replaces that chat's earlier one.
 - The menu bar icon (`src-tauri/src/tray.rs`) shows an exclamation mark while any chat has open findings, and marks those chats in its menu. A finding the user ignores or asks the agent to fix no longer counts, nor one a review resolves.
 - `record()` and `set_status()` wake the shell's waiting request (`TaskNews.wake()`), so both change at once.
 

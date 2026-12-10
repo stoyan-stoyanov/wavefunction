@@ -145,9 +145,9 @@ def _notice(event: dict[str, Any], thread: dict[str, Any], previews: bool) -> di
     kind = event["event_type"]
     if kind == SENSOR:
         body = (
-            ("Sensor flagged: " + _excerpt(_plain(event["text"]), 160))
+            ("Open Bot Police flagged: " + _excerpt(_plain(event["text"]), 160))
             if previews
-            else "Sensor flagged something."
+            else "Open Bot Police flagged something."
         )
     elif kind == "run_completed":
         body = (_excerpt(_plain(event["text"])) or "Finished.") if previews else "A task finished."

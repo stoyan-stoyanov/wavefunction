@@ -299,7 +299,7 @@ class FixtureModel(ScriptedModel):
                     ),
                     AIMessage(content="Added a greeting test, and it passes."),
                 ]
-            elif prompt.startswith("Sensor flagged:") and "greet() drops" in prompt:
+            elif prompt.startswith("Open Bot Police flagged:") and "greet() drops" in prompt:
                 self.script = [
                     tool_call_message(
                         "edit_file",

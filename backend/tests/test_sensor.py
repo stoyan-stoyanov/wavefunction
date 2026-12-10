@@ -204,15 +204,15 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
     # Sensor steered the agent with it while it worked; the turn ended without the fix, so the
     # finding is open again for the user.
     [steer] = services.repository.list_run_events(run["id"], event_types=("steering_requested",))
-    assert steer["payload"]["display_text"] == f"Sensor: {finding['title']}"
-    assert steer["payload"]["text"].startswith("Sensor flagged:")
+    assert steer["payload"]["display_text"] == f"Open Bot Police: {finding['title']}"
+    assert steer["payload"]["text"].startswith("Open Bot Police flagged:")
     assert steer["payload"]["coding_context"]["source"] == "sensor"
     assert "Fix it only if confirmed" in steer["payload"]["text"]
     delivered = [
         m
         for call in seen
         for m in call
-        if isinstance(m, HumanMessage) and str(m.content).startswith("Sensor flagged:")
+        if isinstance(m, HumanMessage) and str(m.content).startswith("Open Bot Police flagged:")
     ]
     assert delivered and all(
         m.additional_kwargs.get("lc_source") == "sensor" and not _is_user_message(m) for m in delivered
@@ -244,7 +244,7 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
         m
         for call in seen
         for m in call
-        if isinstance(m, HumanMessage) and str(m.content).startswith("Sensor flagged:")
+        if isinstance(m, HumanMessage) and str(m.content).startswith("Open Bot Police flagged:")
     ]
     assert delivered and all(not _is_user_message(m) for m in delivered)
     assert services.sensor.asked(followup)[0].startswith("Automated Sensor feedback (not a user request)")
