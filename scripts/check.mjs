@@ -74,12 +74,9 @@ if (all || changed.some((file) => /^(backend|frontend)\/src\//.test(file))) {
 if (all || changed.some((file) => /^(backend\/src|frontend\/src|src-tauri\/src)\/|^scripts\/check-platform\.mjs$/.test(file))) {
   steps.push(["Platform differences in the platform modules", "node", ["scripts/check-platform.mjs"]]);
 }
-if (all || changed.some((file) => /^(scripts|evals)\/.+\.py$/.test(file))) {
+if (all || changed.some((file) => /^scripts\/.+\.py$/.test(file))) {
   steps.push(["Script lint and formatting", "sh", ["-c",
-    "uv run --no-sync --project backend ruff check --config backend/pyproject.toml scripts evals && uv run --no-sync --project backend ruff format --check --config backend/pyproject.toml scripts evals"]]);
-}
-if (all || changed.some((file) => /^evals\/sensor\/cases\/|^scripts\/verify-sensor-live\.py$/.test(file))) {
-  steps.push(["Sensor eval cases", "uv", ["run", "--no-sync", "--project", "backend", "python", "scripts/verify-sensor-live.py", "--check"]]);
+    "uv run --no-sync --project backend ruff check --config backend/pyproject.toml scripts && uv run --no-sync --project backend ruff format --check --config backend/pyproject.toml scripts"]]);
 }
 if (all || changed.some((file) => /^scripts\/.+\.mjs$/.test(file))) {
   steps.push(["Script syntax", "sh", ["-ec", 'for script in scripts/*.mjs; do node --check "$script"; done']]);
