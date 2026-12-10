@@ -23,9 +23,11 @@ PARALLEL_HINT = (
 ATTACHED_FILES = "attached_files"
 
 
-def user_message(text: str, files: list[dict] | None, **kwargs) -> HumanMessage:
-    """What the user wrote, with the IDs of the files it sent."""
-    extra = {ATTACHED_FILES: [row["id"] for row in files]} if files else {}
+def user_message(text: str, files: list[dict] | None, *, source: str | None = None, **kwargs) -> HumanMessage:
+    """A submitted message, preserving its origin and attached file IDs."""
+    extra: dict = {ATTACHED_FILES: [row["id"] for row in files]} if files else {}
+    if source:
+        extra["lc_source"] = source
     return HumanMessage(content=text, additional_kwargs=extra, **kwargs)
 
 
@@ -74,8 +76,16 @@ class SteeringMiddleware(AgentMiddleware):
         return {
             "messages": [
                 user_message(
-                    item["text"] + (PARALLEL_HINT if delegates and not item.get("pause_reply") else ""),
+                    item["text"]
+                    + (
+                        PARALLEL_HINT
+                        if delegates
+                        and not item.get("pause_reply")
+                        and (item.get("coding_context") or {}).get("source") != "sensor"
+                        else ""
+                    ),
                     item.get("reference_files"),
+                    source=(item.get("coding_context") or {}).get("source"),
                     id=f"steering-{item['id']}",
                 )
                 for item in fresh

@@ -13746,6 +13746,13 @@
           "excerpt": {
             "type": "string",
             "title": "Excerpt"
+          },
+          "supports": {
+            "items": {
+              "$ref": "#/components/schemas/SensorEvidencePart"
+            },
+            "type": "array",
+            "title": "Supports"
           }
         },
         "type": "object",
@@ -13755,7 +13762,66 @@
           "line",
           "quote"
         ],
-        "title": "SensorEvidence",
+        "title": "SensorEvidence"
+      },
+      "SensorEvidencePart": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "diff",
+              "commands",
+              "reasoning",
+              "message"
+            ],
+            "title": "Source"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "quote": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Quote"
+          },
+          "diff": {
+            "type": "string",
+            "title": "Diff"
+          },
+          "excerpt": {
+            "type": "string",
+            "title": "Excerpt"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "path",
+          "line",
+          "quote"
+        ],
+        "title": "SensorEvidencePart",
         "description": "What a finding is about: diff hunks of one file, or an excerpt of commands, reasoning or the\nagent's last message."
       },
       "SensorFinding": {

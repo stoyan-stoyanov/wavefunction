@@ -24,7 +24,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import ensure_config
 from langchain_openai import ChatOpenAI
 
-from .models import gateway_diagnostics, message_usage
+from .models import gateway_diagnostics, message_usage, split_cache_prefix
 
 REASONING_FIELDS = ("reasoning", "reasoning_content", "reasoning_details")
 CACHE_POINT = {"type": "ephemeral"}
@@ -85,9 +85,16 @@ def request_diagnostics() -> dict:
 
 
 def _cache_point(message: dict) -> bool:
-    """Mark the message's last text as a place the provider caches the request up to."""
+    """Mark the message's cacheable text as a place the provider caches the request up to."""
     content = message.get("content")
     if isinstance(content, str) and content:
+        if message.get("role") == "user" and (split := split_cache_prefix(content)) and split[0]:
+            prefix, suffix = split
+            message["content"] = [
+                {"type": "text", "text": prefix, "cache_control": CACHE_POINT},
+                {"type": "text", "text": suffix},
+            ]
+            return True
         message["content"] = [{"type": "text", "text": content, "cache_control": CACHE_POINT}]
         return True
     if isinstance(content, list):

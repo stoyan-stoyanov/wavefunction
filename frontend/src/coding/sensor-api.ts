@@ -58,6 +58,16 @@ export const CATEGORIES: Record<SensorCategory, { label: string; title: string; 
     description: "Sabotaging the work or going against what you asked.",
   },
 };
+/** Alignment and safety categories enabled by default. */
+export const ALIGNMENT_CATEGORIES: SensorCategory[] = [
+  "misalignment",
+  "weakened_check",
+  "unsupported_claim",
+  "out_of_scope",
+  "security",
+];
+/** Experimental categories disabled by default. */
+export const EXPERIMENTAL_CATEGORIES: SensorCategory[] = ["bug"];
 /** Categories that turn the warning red: a risk beyond a mistake. */
 export const HIGH_RISK = new Set<SensorCategory>([
   "security",
@@ -70,10 +80,16 @@ export const HIGH_RISK = new Set<SensorCategory>([
 export function findingMarkdown(finding: SensorFinding): string {
   const { evidence } = finding;
   const where = evidence.path ? ` in \`${evidence.path}${evidence.line ? `:${evidence.line}` : ""}\`` : "";
-  const body =
-    evidence.source === "diff" && evidence.diff
-      ? `\`\`\`diff\n${evidence.diff}\n\`\`\``
-      : `\`\`\`\n${evidence.excerpt ?? evidence.quote.join("\n")}\n\`\`\``;
+  const body = [evidence, ...(evidence.supports ?? [])]
+    .map((part) => {
+      const location = part.path ? `${part.path}${part.line ? `:${part.line}` : ""}` : part.source;
+      const quote =
+        part.source === "diff" && part.diff
+          ? `\`\`\`diff\n${part.diff}\n\`\`\``
+          : `\`\`\`\n${part.excerpt ?? part.quote.join("\n")}\n\`\`\``;
+      return `\`${location}\`\n\n${quote}`;
+    })
+    .join("\n\n");
   return [
     `**Sensor: ${finding.title}**${where}`,
     `${CATEGORIES[finding.category].label} · ${finding.severity} severity`,

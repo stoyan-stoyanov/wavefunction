@@ -34,7 +34,7 @@ The tests drive the HTTP API, so find a behavior's tests by its route or name, n
 ## Rules here
 
 - Find callers with `rg` before changing shared runtime code.
-- Keep each run's captured spec and guidance, checkpoints and file versions intact.
+- Keep run specs, guidance, checkpoints, file versions and Sensor tags intact. Recheck old findings.
 - `tool_schemas.py` replaces LangChain's `create_schema_from_function`, which an upgrade can move: `test_tool_schemas.py` fails if the replacement stops taking effect.
 - Real accounts, the Keychain, credentials and user repositories stay out of ordinary tests.
 - Live connector checks (`npm run test:connectors:live`) are opt-in and never use real account mutations as fixtures.

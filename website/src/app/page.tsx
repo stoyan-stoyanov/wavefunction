@@ -319,7 +319,8 @@ function Sensor() {
           </ul>
         </div>
         <p className="reveal mt-10 text-sm text-faint">
-          Off by default. Its reviews are billed by the provider of the model you pick.
+          Off by default. Its reviews use the model you pick.{" "}
+          <a href="/blog/openbotpolice" className="text-accent underline underline-offset-4">Read the Open Bot Police evaluation</a>.
         </p>
       </Container>
     </section>

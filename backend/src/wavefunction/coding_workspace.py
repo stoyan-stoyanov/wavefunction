@@ -607,6 +607,7 @@ class CodingWorkspace:
         worktree=False,
         worktree_base=None,
         routine_report=None,
+        source=None,
     ):
         async with self.checkpoints.locks.setdefault(thread_id, asyncio.Lock()):
             return await self._send(
@@ -619,6 +620,7 @@ class CodingWorkspace:
                 worktree=worktree,
                 worktree_base=worktree_base,
                 routine_report=routine_report,
+                source=source,
             )
 
     async def _send(
@@ -633,6 +635,7 @@ class CodingWorkspace:
         worktree=False,
         worktree_base=None,
         routine_report=None,
+        source=None,
     ):
         await self.checkpoints.recover(thread_id)
         if worktree:
@@ -667,8 +670,7 @@ class CodingWorkspace:
         if thread["mode"] == "plan":
             prompt += "\nPlan mode: inspect and explain. Do not modify files or execute commands."
         folder = self.effective_folder(thread, resolve=False)
-        # By default a message goes to the chat's current task: steering while it runs, a reply
-        # while it waits on the user. Otherwise it is a follow-up queued behind it.
+        # Steer the active task, reply while it waits, or queue a follow-up behind it.
         pending = (
             repo.pending_conversation_runs(self.agent_id, thread["conversation_id"])
             if delivery == "steer"
@@ -683,9 +685,8 @@ class CodingWorkspace:
             folder = captured_spec.get("working_directory")
         connectors = self.services.connectors
         if not active:
-            # A connector that has not answered since the app started (discovery still running)
-            # is asked now, or this new task would run without its tools and never say so. A
-            # message to a running task keeps the tools that task started with, so it goes at once.
+            # Refresh unanswered connectors before a new task captures its tools.
+            # Running tasks keep their captured tools, so their messages go at once.
             unanswered = [
                 server
                 for server in connectors.servers()
@@ -712,6 +713,7 @@ class CodingWorkspace:
             ],
             "skills": context.skills,
             "command": context.command,
+            **({"source": source} if source is not None else {}),
         }
         if active:
             with self.capture_attachments(thread_id) as attachments:
@@ -729,8 +731,7 @@ class CodingWorkspace:
                         reference_files=attachments,
                     )
                     self.release_attachments(thread_id, attachments)
-                    # A follow-up queued earlier runs after this message, so it can read these files too,
-                    # including one that started while this message was being delivered.
+                    # Later follow-ups, even those just started, must also read these files.
                     for queued in self.services.repository.pending_conversation_runs(
                         self.agent_id, thread["conversation_id"]
                     ):
@@ -748,8 +749,7 @@ class CodingWorkspace:
                         )
                     return {k: v for k, v in run.items() if k != "spec"}
                 except ValueError:
-                    # The final model response may have settled while context was captured.
-                    # Preserve the submitted message as a queued follow-up on that same chat.
+                    # If the task ended during capture, queue the message on the same chat.
                     pass
         skills = [row for row in inventory["skills"] if row["active"]]
         sources = {

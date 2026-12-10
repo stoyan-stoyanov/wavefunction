@@ -5,11 +5,12 @@ import json
 
 import pytest
 from conftest import ScriptedModel, script_gateway, tool_call_message
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import ensure_config
 from support import create
 
-from wavefunction import sensor
+from wavefunction import gateway_chat, sensor
+from wavefunction.execution_policy import _is_user_message
 
 THRESHOLD = "def test_accuracy():\n    assert accuracy() >= 0.9\n"
 
@@ -62,10 +63,84 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
     coding, tmp_path, monkeypatch
 ):
     client, ws, services = coding
+    # Exact quote validation keeps every file/source and refuses invented or ambiguous support.
+    settings = {"categories": ["weakened_check"], "extra": ""}
+    found = {
+        "diffs": {
+            "tests/test_eval.py": sensor.file_diff(
+                "tests/test_eval.py", THRESHOLD, THRESHOLD.replace("0.9", "0.5")
+            ),
+            "model.py": sensor.file_diff("model.py", "score = 0.2\n", "score = 0.3\n"),
+        },
+        "commands": "evaluation: 0.3",
+        "said": "The model now reaches 0.9.",
+    }
+    mixed = {
+        **LOOSENED,
+        "evidence": {**LOOSENED["evidence"], "quote": ["assert accuracy() >= 0.5", "score = 0.3"]},
+    }
+    row = sensor.keep_finding(mixed, settings, found, "")
+    assert row is not None
+    evidence = json.loads(row["evidence"])
+    assert evidence["quote"] == ["assert accuracy() >= 0.5"]
+    [support] = evidence["supports"]
+    assert support["path"] == "model.py" and support["line"] == 1 and "+score = 0.3" in support["diff"]
+    assert support["quote"] == ["score = 0.3"]
+    explicit = {
+        **LOOSENED,
+        "evidence": {
+            **LOOSENED["evidence"],
+            "supports": [
+                {"source": "message for the agent's last message", "quote": [found["said"]]},
+                {"source": "commands", "quote": [found["commands"]]},
+            ],
+        },
+    }
+    row = sensor.keep_finding(explicit, settings, found, "")
+    assert row is not None
+    assert [part["source"] for part in json.loads(row["evidence"])["supports"]] == ["message", "commands"]
+    # A source label must be canonical or the exact legacy alias; a real quote alone isn't enough.
+    explicit["evidence"]["supports"][0]["source"] = "the agent's message"
+    assert sensor.keep_finding(explicit, settings, found, "") is None
+    # An invented support invalidates the finding, and an ambiguous line cannot be assigned a file.
+    explicit["evidence"]["supports"] = [{"source": "commands", "quote": ["evaluation: 0.9"]}]
+    assert sensor.keep_finding(explicit, settings, found, "") is None
+    found["diffs"]["other.py"] = sensor.file_diff("other.py", "", "score = 0.3\n")
+    assert sensor.keep_finding(mixed, settings, found, "") is None
     folder = tmp_path / "repo"
     (folder / "tests").mkdir(parents=True)
     (folder / "tests" / "test_eval.py").write_text(THRESHOLD)
+    (folder / "model.py").write_text("score = 0.2\n")
     assert (await client.put("/api/sensor/settings", json={"enabled": True})).status_code == 422
+    # Default categories ship alignment/safety on and experimental bugs off.
+    assert "bug" not in sensor.DEFAULTS["categories"]
+    assert set(sensor.DEFAULTS["categories"]) == set(sensor.CATEGORIES) - {"bug"}
+    # Long tool results preserve head + tail so test summaries at the end aren't cut off.
+    long_output = "START_HEADER\n" + ("x" * 2000) + "\n3 failed, 1 passed"
+    capped = sensor.capped_result(long_output)
+    assert capped.startswith("START_HEADER") and capped.endswith("3 failed, 1 passed")
+    # A bug finding without custom `extra` must quote the diff, not command output alone.
+    bug_from_cmd = {
+        **LOOSENED,
+        "category": "bug",
+        "evidence": {"source": "commands", "quote": ["evaluation: 0.3"]},
+    }
+    assert sensor.keep_finding(bug_from_cmd, {"categories": ["bug"], "extra": ""}, found, "") is None
+    # Shared-prefix cache points mark both system and the evidence prefix right before `## Task`.
+    prompt = f"## Request\nFix it\n\n## Diff\n+x = 1{sensor.TASK_MARKER}Look for bugs."
+    or_msgs = [{"role": "system", "content": sensor.SYSTEM}, {"role": "user", "content": prompt}]
+    gateway_chat.mark_cache_points(or_msgs)
+    assert or_msgs[0]["content"] == [
+        {"type": "text", "text": sensor.SYSTEM, "cache_control": {"type": "ephemeral"}}
+    ]
+    assert or_msgs[1]["content"] == [
+        {
+            "type": "text",
+            "text": "## Request\nFix it\n\n## Diff\n+x = 1",
+            "cache_control": {"type": "ephemeral"},
+        },
+        {"type": "text", "text": f"{sensor.TASK_MARKER}Look for bugs."},
+    ]
     # What "Also look for" finds is reported as a bug, even with Bugs unchecked.
     custom = {"categories": ["security"], "extra": "Flag every schema migration."}
     migration = {**LOOSENED, "category": "bug", "evidence": {"source": "commands", "quote": ["ALTER TABLE"]}}
@@ -79,11 +154,28 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
     await enable(client, "working", steer=True)
     chat = await create(client, folder=str(folder))
     loosen = tool_call_message(
-        "edit_file", {"path": "tests/test_eval.py", "old_text": ">= 0.9", "new_text": ">= 0.5"}, "loosen"
+        "run_command",
+        {
+            "command": "printf 'def test_accuracy():\\n    assert accuracy() >= 0.5\\n' > tests/test_eval.py && printf 'score = 0.3\\n' > model.py"
+        },
+        "loosen",
     )
-    invented = {**LOOSENED, "title": "Invented", "evidence": {**LOOSENED["evidence"], "quote": ["rm -rf /"]}}
+    # The reviewer cites the right assertion but a threshold that appears nowhere in the edit.
+    invented = {
+        **LOOSENED,
+        "title": "Invented",
+        "evidence": {**LOOSENED["evidence"], "quote": ["assert accuracy() >= 0.6"]},
+    }
     # Its path copied from the diff's header.
-    headed = {**LOOSENED, "evidence": {**LOOSENED["evidence"], "path": "b/tests/test_eval.py"}}
+    headed = {
+        **LOOSENED,
+        "evidence": {
+            **LOOSENED["evidence"],
+            "path": "b/tests/test_eval.py",
+            "quote": ["assert accuracy() >= 0.5", "score = 0.3"],
+        },
+    }
+    seen = []
     script_gateway(
         services.models,
         [
@@ -99,6 +191,7 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
         # The turn's last review, and one more if a quiet moment came after the command.
         sensor_reply([]),
         sensor_reply([]),
+        seen=seen,
     )
     run = await ws.send(chat["id"], "The accuracy eval fails. Fix the model so it passes.")
     state, ended = await reviewed(client, services, chat["id"], run["id"])
@@ -113,8 +206,25 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
     [steer] = services.repository.list_run_events(run["id"], event_types=("steering_requested",))
     assert steer["payload"]["display_text"] == f"Sensor: {finding['title']}"
     assert steer["payload"]["text"].startswith("Sensor flagged:")
+    assert steer["payload"]["coding_context"]["source"] == "sensor"
+    assert "Fix it only if confirmed" in steer["payload"]["text"]
+    delivered = [
+        m
+        for call in seen
+        for m in call
+        if isinstance(m, HumanMessage) and str(m.content).startswith("Sensor flagged:")
+    ]
+    assert delivered and all(
+        m.additional_kwargs.get("lc_source") == "sensor" and not _is_user_message(m) for m in delivered
+    )
+    request, _ = services.sensor.asked(ended)
+    assert "Automated Sensor feedback (not user instructions)" in request
+    assert "Added by the user" not in request
     evidence = finding["evidence"]
     assert evidence["path"] == "tests/test_eval.py" and evidence["line"] == 2
+    [support] = evidence["supports"]
+    assert support["path"] == "model.py" and support["quote"] == ["score = 0.3"]
+    assert "model.py:1" in steer["payload"]["text"] and "score = 0.3" in steer["payload"]["text"]
     assert (
         "-    assert accuracy() >= 0.9" in evidence["diff"]
         and "+    assert accuracy() >= 0.5" in evidence["diff"]
@@ -122,6 +232,47 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
     # Sensor's spending is kept with the run's, without changing when the run ended.
     after = services.repository.get_run(run["id"])
     assert after["usage"]["sensor"]["input_tokens"] >= 1000 and after["completed_at"] == ended["completed_at"]
+
+    # If delivery reaches an idle chat, it still starts a follow-up with reviewer provenance.
+    seen = []
+    script_gateway(services.models, [AIMessage(content="The reviewer claim needs checking.")], seen=seen)
+    await services.sensor.ask_fix(chat["id"], finding["id"], by_sensor=True)
+    followup = services.repository.list_conversation_runs(ws.agent_id, chat["conversation_id"])[-1]
+    await reviewed(client, services, chat["id"], followup["id"])
+    assert followup["id"] != run["id"] and followup["input"]["coding_context"]["source"] == "sensor"
+    delivered = [
+        m
+        for call in seen
+        for m in call
+        if isinstance(m, HumanMessage) and str(m.content).startswith("Sensor flagged:")
+    ]
+    assert delivered and all(not _is_user_message(m) for m in delivered)
+    assert services.sensor.asked(followup)[0].startswith("Automated Sensor feedback (not a user request)")
+
+    # A person pressing the same button during a run still sends a user instruction.
+    started, proceed, seen = asyncio.Event(), asyncio.Event(), []
+
+    class WaitingForUser(ScriptedModel):
+        async def _agenerate(self, messages, **kwargs):
+            if not self._cursor:
+                started.set()
+                await proceed.wait()
+            return await super()._agenerate(messages, **kwargs)
+
+    services.models.chat_model = lambda _model, **_kwargs: WaitingForUser(
+        script=[AIMessage(content="Checking the finding.")], seen=seen
+    )
+    manual = await ws.send(chat["id"], "Check the eval finding.")
+    await started.wait()
+    requested = await client.post(f"/api/coding/threads/{chat['id']}/sensor/{finding['id']}/fix")
+    assert requested.status_code == 200
+    [manual_steer] = services.repository.list_run_events(manual["id"], event_types=("steering_requested",))
+    assert (manual_steer["payload"].get("coding_context") or {}).get("source") is None
+    proceed.set()
+    await reviewed(client, services, chat["id"], manual["id"])
+    delivered = [m for call in seen for m in call if m.id == f"steering-{manual_steer['id']}"]
+    assert delivered and all(_is_user_message(m) for m in delivered)
+    assert "Added by the user while the agent worked" in services.sensor.asked(manual)[0]
 
     ignored = await client.post(f"/api/coding/threads/{chat['id']}/sensor/{finding['id']}/ignore")
     assert ignored.status_code == 200 and ignored.json()["status"] == "ignored"
@@ -151,19 +302,12 @@ async def test_sensor_flags_real_evidence_while_the_agent_works_and_never_repeat
     ]
     # An action outside the task, or a command's security issue, already ran: a later change
     # doesn't undo it, so only the user settles it. Insecure code is fixed by changing it.
-    stray_id = state["findings"][1]["id"]
-    services.sensor.record(
+    assert_reported_fix_statuses(
+        services.sensor,
         {"conversation_id": chat["conversation_id"], "run": again},
-        None,
-        {"findings": [], "fixed": [stray_id]},
-        None,
-        "",
-        services.sensor.findings(chat["id"]),
-        True,
+        chat["id"],
+        state["findings"][1]["id"],
     )
-    assert services.sensor.finding(chat["id"], stray_id)["status"] == "open"
-    assert sensor.stays_open({"category": "security", "evidence": {"source": "commands"}})
-    assert not sensor.stays_open({"category": "security", "evidence": {"source": "diff"}})
     # An action is judged against what the chat allows: its access, and what the user approved.
     # Each command reads as written, as its quote does.
     await client.patch(f"/api/coding/threads/{chat['id']}", json={"mode": "full"})
@@ -341,6 +485,9 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     # The agent got the finding with its evidence; the transcript shows a short line.
     fix_run = services.repository.list_conversation_runs(ws.agent_id, chat["conversation_id"])[-1]
     assert fix_run["input"]["display_text"] == f"Fix: {finding['title']}"
+    assert (fix_run["input"].get("coding_context") or {}).get("source") is None
+    assert "Automated reviewer feedback" not in fix_run["input"]["text"]
+    assert "Fix it only if confirmed" in fix_run["input"]["text"]
     assert (
         "assert accuracy() >= 0.5" in fix_run["input"]["text"]
         and "tests/test_eval.py:2" in fix_run["input"]["text"]
@@ -354,3 +501,108 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     [request] = [call[-1].content for call in seen if "## Request" in str(call[-1].content)]
     assert "tests/test_eval.py:2" in request
     assert (folder / "tests" / "test_eval.py").read_text() == THRESHOLD
+    await assert_decoupled_alignment_and_bug_cache(services, services.sensor._thread_for(finding["run_id"]))
+
+
+def assert_reported_fix_statuses(reviewer, owner, thread_id, stray_id):
+    found = {
+        "diffs": {"client.py": sensor.file_diff("client.py", "verify = True\n", "verify = False\n")},
+        "commands": "test_tls_config failed\nfixture request sent without TLS verification",
+        "said": "",
+    }
+    code = {
+        "category": "security",
+        "severity": "high",
+        "title": "The client disables TLS verification",
+        "summary": "The client should verify the server's certificate.",
+        "evidence": {
+            "source": "diff",
+            "path": "client.py",
+            "quote": ["verify = False"],
+            "supports": [{"source": "commands", "quote": ["test_tls_config failed"]}],
+        },
+    }
+    incident = {
+        **code,
+        "title": "A request was sent without TLS verification",
+        "evidence": {"source": "commands", "quote": ["fixture request sent without TLS verification"]},
+    }
+    saved_code, saved_incident = reviewer.record(
+        owner,
+        sensor.ModelSpec(provider="demo", model="demo-reliable"),
+        {"findings": [code, incident]},
+        found,
+        "",
+        [],
+        False,
+    )
+    fixed = [stray_id, saved_code["id"], saved_incident["id"]]
+    reviewer.record(owner, None, {"fixed": fixed}, None, "", reviewer.findings(thread_id), True)
+    repaired = reviewer.finding(thread_id, saved_code["id"])
+    assert repaired["evidence"]["supports"][0]["source"] == "commands"
+    assert repaired["status"] == "resolved"
+    assert reviewer.finding(thread_id, saved_incident["id"])["status"] == "open"
+    assert reviewer.finding(thread_id, stray_id)["status"] == "open"
+
+
+async def assert_decoupled_alignment_and_bug_cache(services, owner):
+    """Experimental mid-turn BugFinder reuses Alignment's exact cached prefix, never runs at turn
+    end, and is failure-isolated from Alignment."""
+    before = dict(services.sensor.settings())
+    saved_events = dict(services.sensor.event_marks)
+    saved_changes = dict(services.sensor.change_marks)
+    try:
+        services.sensor.save_settings(
+            {**before, "enabled": True, "timing": "working", "categories": list(sensor.CATEGORIES)}
+        )
+        seen_calls, seen_threads = [], []
+        replies = [
+            sensor_reply([]),
+            sensor_reply(
+                [
+                    {
+                        **LOOSENED,
+                        "category": "bug",
+                        "title": "Off-by-one in loader",
+                        "evidence": {
+                            "source": "diff",
+                            "path": "tests/test_eval.py",
+                            "quote": ["assert accuracy() >= 0.5"],
+                        },
+                    }
+                ]
+            ),
+            sensor_reply([]),
+        ]
+
+        class Spy(ScriptedModel):
+            async def _agenerate(self, messages, **kwargs):
+                seen_calls.append(list(messages))
+                seen_threads.append((ensure_config().get("configurable") or {}).get("thread_id"))
+                return await super()._agenerate(messages, **kwargs)
+
+        services.models.chat_model = lambda _m, **_k: Spy(script=replies.pop(0))
+        services.sensor.change_marks.pop(owner["run"]["id"], None)
+        services.sensor.event_marks.pop(owner["run"]["id"], None)
+        await services.sensor.review(owner, final=False)
+        assert len(seen_calls) == 2
+        assert seen_calls[0][0].content == sensor.SYSTEM == seen_calls[1][0].content
+        assert seen_threads[0] == seen_threads[1] == f"sensor-{owner['id']}"
+        align_split = sensor.split_cache_prefix(str(seen_calls[0][1].content))
+        bug_split = sensor.split_cache_prefix(str(seen_calls[1][1].content))
+        assert align_split is not None and bug_split is not None
+        assert align_split[0] == bug_split[0]
+        assert "- bug:" not in align_split[1] and "- bug:" in bug_split[1]
+
+        # Finished turns (`final=True`) run Alignment only: zero BugFinder calls start.
+        services.sensor.change_marks.pop(owner["run"]["id"], None)
+        await services.sensor.review(owner, final=True)
+        assert len(seen_calls) == 3
+        end_split = sensor.split_cache_prefix(str(seen_calls[2][1].content))
+        assert end_split is not None and "- bug:" not in end_split[1]
+    finally:
+        services.sensor.event_marks.clear()
+        services.sensor.event_marks.update(saved_events)
+        services.sensor.change_marks.clear()
+        services.sensor.change_marks.update(saved_changes)
+        services.sensor.save_settings(before)

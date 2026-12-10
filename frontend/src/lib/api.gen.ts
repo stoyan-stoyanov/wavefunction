@@ -4060,12 +4060,32 @@ export interface components {
                 [key: string]: string | null;
             };
         };
+        /** SensorEvidence */
+        SensorEvidence: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "diff" | "commands" | "reasoning" | "message";
+            /** Path */
+            path: string | null;
+            /** Line */
+            line: number | null;
+            /** Quote */
+            quote: string[];
+            /** Diff */
+            diff?: string;
+            /** Excerpt */
+            excerpt?: string;
+            /** Supports */
+            supports?: components["schemas"]["SensorEvidencePart"][];
+        };
         /**
-         * SensorEvidence
+         * SensorEvidencePart
          * @description What a finding is about: diff hunks of one file, or an excerpt of commands, reasoning or the
          *     agent's last message.
          */
-        SensorEvidence: {
+        SensorEvidencePart: {
             /**
              * Source
              * @enum {string}

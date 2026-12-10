@@ -246,9 +246,6 @@ function FindingCard({
       .writeText(findingMarkdown(finding))
       .then(() => toast.success("Copied as Markdown"))
       .catch((error) => toast.error(errorText(error)));
-  const where = evidence.path
-    ? `${evidence.path}${evidence.line ? `:${evidence.line}` : ""}`
-    : SOURCES[evidence.source as keyof typeof SOURCES];
   return (
     <article
       className={`sensor-finding${finding.status === "open" ? "" : " settled"}`}
@@ -265,21 +262,27 @@ function FindingCard({
       </div>
       <h3 className="mt-1.5 text-sm font-medium">{finding.title}</h3>
       <p className="mt-1 text-xs leading-5 text-muted-foreground">{finding.summary}</p>
-      <div className="sensor-evidence">
-        <p className="sensor-evidence-where">{where}</p>
-        {evidence.source === "diff" && evidence.diff ? (
-          <DiffView
-            // The file is named above the diff: its --- and +++ lines would only repeat it.
-            diff={evidence.diff
-              .split("\n")
-              .filter((line) => !line.startsWith("--- ") && !line.startsWith("+++ "))
-              .join("\n")}
-            split={false}
-          />
-        ) : (
-          <pre>{evidence.excerpt ?? evidence.quote.join("\n")}</pre>
-        )}
-      </div>
+      {[evidence, ...(evidence.supports ?? [])].map((part, index) => (
+        <div className="sensor-evidence" key={index}>
+          <p className="sensor-evidence-where">
+            {part.path
+              ? `${part.path}${part.line ? `:${part.line}` : ""}`
+              : SOURCES[part.source as keyof typeof SOURCES]}
+          </p>
+          {part.source === "diff" && part.diff ? (
+            <DiffView
+              // The file is named above the diff: its --- and +++ lines would only repeat it.
+              diff={part.diff
+                .split("\n")
+                .filter((line) => !line.startsWith("--- ") && !line.startsWith("+++ "))
+                .join("\n")}
+              split={false}
+            />
+          ) : (
+            <pre>{part.excerpt ?? part.quote.join("\n")}</pre>
+          )}
+        </div>
+      ))}
       <div className="mt-3 flex justify-end gap-2">
         {finding.status === "open" ? (
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => act("ignore")}>

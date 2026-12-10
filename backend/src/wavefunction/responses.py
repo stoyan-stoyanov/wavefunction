@@ -1083,7 +1083,7 @@ class SensorSettings(TypedDict):
     steer: bool
 
 
-class SensorEvidence(TypedDict):
+class SensorEvidencePart(TypedDict):
     """What a finding is about: diff hunks of one file, or an excerpt of commands, reasoning or the
     agent's last message."""
 
@@ -1093,6 +1093,10 @@ class SensorEvidence(TypedDict):
     quote: list[str]
     diff: NotRequired[str]
     excerpt: NotRequired[str]
+
+
+class SensorEvidence(SensorEvidencePart):
+    supports: NotRequired[list[SensorEvidencePart]]
 
 
 class SensorFinding(TypedDict):

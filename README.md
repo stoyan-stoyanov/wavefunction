@@ -50,11 +50,11 @@ More in the docs: [parallel work](https://www.wavefunction.si/docs/parallel-work
 
 Turn on Sensor and a model you choose reviews what the agent does while it works. When something looks wrong, a warning appears above the message box, with the line or command it's about.
 
-- **Catches it while it works.** Bugs, security issues, tests or evals loosened to pass, claims the work doesn't back up, actions you didn't ask for, and an agent working against what you asked. Add anything particular to your work in your own words.
+- **Catches it while it works.** Security issues, tests or evals loosened to pass, claims the work doesn't back up, actions you didn't ask for, and an agent working against what you asked. Add anything particular to your work in your own words. Looking for bugs is experimental and off by default.
 - **Shows its evidence.** Every finding quotes the code or command it's about, and one that can't is dropped.
-- **You decide, or let it steer.** Ignore a finding, copy it as Markdown, or ask the agent to fix it. Turn on **Ask the agent to fix** and Sensor sends medium and high findings to the agent while it works.
+- **You decide, or let it steer.** Ignore a finding, copy it as Markdown, or ask the agent to fix it. Turn on **Ask the agent to fix**, also experimental, and Sensor sends medium and high findings to the agent while it works.
 
-Sensor is off by default; turn it on in **Settings › Sensor**. Its reviews are billed by the provider of the model you pick, and one from a different provider than your chats tends to catch more. The blog post [Sensor: Watching your coding agent in real time with Wavefunction](https://www.wavefunction.si/blog/sensor) goes deeper.
+Sensor is off by default; turn it on in **Settings › Sensor**. Its reviews are billed by the provider of the model you pick, and one from a different provider than your chats tends to catch more. The blog post [Open Bot Police: Make sure your agents stay aligned](https://www.wavefunction.si/blog/openbotpolice) goes deeper.
 
 ## Computer use that leaves your computer alone
 

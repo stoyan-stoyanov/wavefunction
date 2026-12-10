@@ -815,8 +815,7 @@ class RuntimeManager:
                 await self._settled(predecessor, TERMINAL_STATUSES)
             if run_id not in self.active:
                 return
-            # Once the task before it has settled: a follow-up queued behind a task that then
-            # failed or was stopped takes over that task's helpers too.
+            # After the prior task settles, a follow-up adopts its helpers even if it failed or stopped.
             run = self.repository.get_run(run_id)
             if (
                 run["kind"] == "user"
@@ -827,7 +826,8 @@ class RuntimeManager:
             self.active[run_id].started_at = time.monotonic()
             # A compaction adds nothing to the conversation; its text is only what the chat shows.
             files = run["input"].get("initial_reference_files")
-            message = [] if self.active[run_id].compact else [user_message(input_text, files)]
+            source = (run["input"].get("coding_context") or {}).get("source")
+            message = [] if self.active[run_id].compact else [user_message(input_text, files, source=source)]
             await self._execute(run_id, {"messages": message}, emit)
         except asyncio.CancelledError:
             if active := self.active.get(run_id):
