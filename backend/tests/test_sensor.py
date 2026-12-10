@@ -606,3 +606,59 @@ async def assert_decoupled_alignment_and_bug_cache(services, owner):
         services.sensor.change_marks.clear()
         services.sensor.change_marks.update(saved_changes)
         services.sensor.save_settings(before)
+
+
+async def test_min_severity_filters_display_and_steering_without_losing_history(coding, tmp_path):
+    client, ws, services = coding
+    repo = tmp_path / "sev"
+    repo.mkdir()
+    (repo / "app.py").write_text("x = 1\n")
+    chat = await create(client, folder=str(repo))
+    now = "2026-12-10T00:00:00Z"
+    with ws.db() as db:
+        for sev in ("high", "medium", "low"):
+            db.execute(
+                "INSERT INTO sensor_findings VALUES (?, ?, 'run1', ?, 'misalignment', ?, ?, 'summary', "
+                '\'{"source":"message","path":null,"line":null,"quote":["q"]}\', \'m\', \'open\', ?, ?)',
+                (f"id-{sev}", chat["id"], f"key-{sev}", sev, f"{sev} finding", now, now),
+            )
+    base = services.sensor.settings()
+    # Default min_severity="medium": shows high + medium, hides low, while every=True keeps all three.
+    assert [f["severity"] for f in services.sensor.findings(chat["id"])] == ["high", "medium"]
+    assert len(services.sensor.findings(chat["id"], every=True)) == 3
+    # Raising to "high" hides medium and low from API state; lowering to "low" restores all three.
+    services.sensor.save_settings({**base, "min_severity": "high"})
+    shown = (await client.get(f"/api/coding/threads/{chat['id']}/sensor")).json()["findings"]
+    assert [f["severity"] for f in shown] == ["high"]
+    services.sensor.save_settings({**base, "min_severity": "low"})
+    shown = (await client.get(f"/api/coding/threads/{chat['id']}/sensor")).json()["findings"]
+    assert [f["severity"] for f in shown] == ["high", "medium", "low"]
+    # Steering respects min_severity="high" and never steers low.
+    steered_ids: list[str] = []
+
+    async def fake_ask_fix(_thread_id: str, finding_id: str, *, by_sensor: bool = False):
+        steered_ids.append(finding_id)
+        return {}
+
+    run = services.repository.create_run(ws.agent_id, {"text": "hi"}, chat["conversation_id"], spec=None)
+    services.repository.update_run(run["id"], status="running")
+    owner = {"id": chat["id"], "run": run}
+    orig_ask_fix = services.sensor.ask_fix
+    services.sensor.ask_fix = fake_ask_fix  # type: ignore[method-assign]
+    try:
+        rows = [
+            {"id": "id-high", "severity": "high"},
+            {"id": "id-medium", "severity": "medium"},
+            {"id": "id-low", "severity": "low"},
+        ]
+        services.sensor.save_settings({**base, "min_severity": "high"})
+        await services.sensor.steer(owner, rows)
+        assert steered_ids == ["id-high"]
+        steered_ids.clear()
+        services.sensor.steered.clear()
+        services.sensor.save_settings({**base, "min_severity": "low"})
+        await services.sensor.steer(owner, rows)
+        assert steered_ids == ["id-high", "id-medium"]
+    finally:
+        services.sensor.ask_fix = orig_ask_fix  # type: ignore[method-assign]
+        services.sensor.save_settings(base)
