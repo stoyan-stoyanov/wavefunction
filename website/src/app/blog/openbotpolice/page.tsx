@@ -110,7 +110,7 @@ export default function Page() {
                 src="/openbotpolice-overview.jpg"
                 alt="Open Bot Police overview dashboard watching local Claude Code and Codex sessions across repositories."
                 width={1800}
-                height={1277}
+                height={1193}
                 sizes="(min-width: 1200px) 556px, (min-width: 768px) 47vw, 100vw"
                 className="size-full object-cover object-center"
               />
@@ -820,7 +820,7 @@ export default function Page() {
               src="/openbotpolice-overview.jpg"
               alt="Open Bot Police desktop application monitoring local Claude Code and Codex sessions."
               width={1800}
-              height={1277}
+              height={1193}
               sizes="(min-width: 640px) 216px, 100vw"
               className="size-full object-cover object-center"
             />
