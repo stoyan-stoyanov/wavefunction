@@ -29,9 +29,9 @@ def register_sensor_routes(app, get_services, authorize) -> None:
     @router.put("/api/sensor/settings", response_model=api.SensorSettings)
     def update_sensor_settings(payload: SensorSettingsUpdate) -> dict[str, Any]:
         if payload.enabled and payload.model is None:
-            raise HTTPException(422, "Pick a model for Sensor first.")
+            raise HTTPException(422, "Pick a model for Open Bot Police first.")
         if payload.enabled and not payload.categories and not payload.extra.strip():
-            raise HTTPException(422, "Pick at least one thing for Sensor to look for.")
+            raise HTTPException(422, "Pick at least one thing for Open Bot Police to look for.")
         settings = payload.model_dump()
         if payload.model is not None:
             settings["model"] = payload.model.model_dump(exclude_none=True)

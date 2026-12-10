@@ -91,7 +91,7 @@ export function findingMarkdown(finding: SensorFinding): string {
     })
     .join("\n\n");
   return [
-    `**Sensor: ${finding.title}**${where}`,
+    `**Open Bot Police: ${finding.title}**${where}`,
     `${CATEGORIES[finding.category].label} · ${finding.severity} severity`,
     finding.summary,
     body,

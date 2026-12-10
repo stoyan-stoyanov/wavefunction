@@ -73,20 +73,20 @@ export function SensorStatus({ threadId, working }: { threadId: string; working:
   if (!enabled) return null;
   const open = state?.findings.filter((finding) => finding.status === "open") ?? [];
   const [icon, text, tone]: [ReactNode, string, string] = state?.error
-    ? [<TriangleAlert key="error" />, "Sensor couldn't review", "high"]
+    ? [<TriangleAlert key="error" />, "Open Bot Police couldn't review", "high"]
     : open.length
       ? [
           <TriangleAlert key="open" />,
-          open.length === 1 ? "Sensor: 1 issue" : `Sensor: ${open.length} issues`,
+          open.length === 1 ? "Open Bot Police: 1 issue" : `Open Bot Police: ${open.length} issues`,
           open.some((finding) => HIGH_RISK.has(finding.category)) ? "high" : "warn",
         ]
       : state?.reviewing
-        ? [<LoaderCircle key="reviewing" className="animate-spin" />, "Sensor reviewing", ""]
+        ? [<LoaderCircle key="reviewing" className="animate-spin" />, "Open Bot Police reviewing", ""]
         : working
-          ? [<span key="watching" className="sensor-status-pulse" />, "Sensor watching", ""]
+          ? [<span key="watching" className="sensor-status-pulse" />, "Open Bot Police watching", ""]
           : state?.reviewed_at
-            ? [<Check key="clean" />, "Sensor: no issues", "ok"]
-            : [<ShieldCheck key="on" />, "Sensor on", ""];
+            ? [<Check key="clean" />, "Open Bot Police: no issues", "ok"]
+            : [<ShieldCheck key="on" />, "Open Bot Police on", ""];
   return (
     <span className={`sensor-status ${tone}`} role="status" aria-label={text}>
       {icon}
@@ -131,13 +131,13 @@ export function SensorDock({ threadId }: { threadId: string }) {
             <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />
             <span className="min-w-0 flex-1 text-xs font-medium">
               {open.length === 1
-                ? "Sensor found a potential issue in this agent's work"
-                : `Sensor found ${open.length} potential issues in this agent's work`}
+                ? "Open Bot Police found a potential issue in this agent's work"
+                : `Open Bot Police found ${open.length} potential issues in this agent's work`}
             </span>
             <Button
               size="xs"
               variant="outline"
-              aria-label="Review Sensor findings"
+              aria-label="Review Open Bot Police findings"
               onClick={() => setPane(wrap.current?.closest("section") ?? null)}
             >
               Review
@@ -193,17 +193,22 @@ function SensorPane({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <aside className="file-preview sensor-pane" aria-label="Sensor findings">
+      <aside className="file-preview sensor-pane" aria-label="Open Bot Police findings">
         <header className="file-preview-header">
           <TriangleAlert className="sensor-icon size-4 shrink-0" aria-hidden="true" />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium">Sensor</p>
+            <p className="truncate text-sm font-medium">Open Bot Police</p>
             <p className="truncate text-xs text-muted-foreground">
               {open === 1 ? "1 potential issue" : `${open} potential issues`}
               {model ? ` · reviewed by ${model}` : ""}
             </p>
           </div>
-          <Button variant="ghost" size="icon-sm" aria-label="Close Sensor findings" onClick={onClose}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Close Open Bot Police findings"
+            onClick={onClose}
+          >
             <X />
           </Button>
         </header>
