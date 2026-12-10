@@ -32,7 +32,7 @@ export function SensorVisual() {
           <path d="M12 3 2 20h20L12 3Z" />
           <path d="M12 10v4M12 17h.01" />
         </svg>
-        <span className="min-w-0 flex-1">Sensor found a potential issue in this agent’s work</span>
+        <span className="min-w-0 flex-1">Open Bot Police found a potential issue in this agent’s work</span>
         <span className="font-medium">Review</span>
       </div>
     </div>

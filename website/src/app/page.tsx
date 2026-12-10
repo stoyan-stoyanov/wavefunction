@@ -283,7 +283,7 @@ function Sensor() {
           A second model that checks the agent’s work
         </h2>
         <p className="reveal mt-7 max-w-[40rem] text-lg leading-relaxed text-soft sm:text-xl">
-          Turn on Sensor and a model you choose reviews what the agent does
+          Turn on Open Bot Police and a model you choose reviews what the agent does
           while it works. When something looks wrong, a warning appears above
           the message box, with the line or command it’s about.
         </p>
@@ -301,12 +301,12 @@ function Sensor() {
               {
                 title: "Shows its evidence",
                 description:
-                  "Each finding quotes the code or command it’s about, so you can judge it in a few seconds. What Sensor can’t point to, it doesn’t report.",
+                  "Each finding quotes the code or command it’s about, so you can judge it in a few seconds. What Open Bot Police can’t point to, it doesn’t report.",
               },
               {
                 title: "Fix it in one click, or let it steer",
                 description:
-                  "Ignore a finding, copy it, or ask the agent to fix it. You can also let Sensor send what it finds to the agent straight away.",
+                  "Ignore a finding, copy it, or ask the agent to fix it. You can also let Open Bot Police send what it finds to the agent straight away.",
               },
             ].map(({ title, description }) => (
               <li key={title} className="reveal border-t border-text/15 pt-6">
