@@ -25,9 +25,9 @@ export function PostHeader({ title, dek, date, readTime }: { title: string; dek?
 /** A figure that isn't a screenshot: a diagram or a chart, with its number and caption. */
 export function Diagram({ caption, children }: { caption: ReactNode; children: ReactNode }) {
   return (
-    <figure className="mt-10">
-      <div className="rounded-[24px] bg-panel p-4 sm:p-7">{children}</div>
-      <figcaption className="mt-3 max-w-[68ch] text-sm leading-6 text-faint">{caption}</figcaption>
+    <figure className="my-12">
+      <div className="rounded-[20px] border border-text/10 p-4 sm:p-7">{children}</div>
+      <figcaption className="mt-3.5 text-sm leading-6 text-faint">{caption}</figcaption>
     </figure>
   );
 }
@@ -60,9 +60,9 @@ export function Stat({ label, before, after, note }: { label: string; before: st
   );
 }
 
-export function PostFooter() {
+export function PostFooter({ className = "mt-16" }: { className?: string }) {
   return (
-    <footer className="mt-16 rounded-[24px] p-6 ring-1 ring-text/10 sm:p-8">
+    <footer className={`${className} rounded-[24px] p-6 ring-1 ring-text/10 sm:p-8`}>
       <p className="text-lg font-medium tracking-[-0.01em]">Try Wavefunction: free and open source.</p>
       <div className="mt-5 flex flex-wrap gap-3">
         <Download />

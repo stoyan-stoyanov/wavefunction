@@ -3,12 +3,12 @@ import type { Metadata } from "next";
 // Every post, newest first. The blog index and the sitemap read this list.
 export const POSTS = [
   {
-    path: "/blog/sensor",
+    path: "/blog/openbotpolice",
     title: "Open Bot Police: Make sure your agents stay aligned",
     description:
-      "How Sensor (built into Wavefunction and shipped standalone as Open Bot Police) watches coding agents in the background, our 250-turn benchmark across 36 models, a live 187-subagent audit, and why bug finding stays experimental.",
-    date: "2026-11-28",
-    readTime: "18 min read",
+      "How Open Bot Police (available as a standalone desktop app and built into Wavefunction) monitors coding agents in the background, our 300-task alignment benchmark across 35 models, and a live 187-subagent audit.",
+    date: "2026-12-09",
+    readTime: "15 min read",
   },
   {
     path: "/blog/parallel-execution",

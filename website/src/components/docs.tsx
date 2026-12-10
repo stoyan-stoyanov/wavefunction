@@ -158,7 +158,7 @@ export function Figure({
   caption?: string;
 }) {
   return (
-    <figure className="mt-8">
+    <figure className="my-10">
       <Image
         src={src}
         alt={alt}
@@ -167,7 +167,7 @@ export function Figure({
         sizes="(min-width: 1024px) 760px, 100vw"
         className="w-full rounded-[18px] ring-1 ring-text/10"
       />
-      {caption && <figcaption className="mt-3 text-sm text-faint">{caption}</figcaption>}
+      {caption && <figcaption className="mt-3.5 text-sm leading-6 text-faint">{caption}</figcaption>}
     </figure>
   );
 }
