@@ -502,6 +502,7 @@ async def test_sensor_fix_request_reaches_the_agent_and_the_fix_resolves_the_fin
     assert "tests/test_eval.py:2" in request
     assert (folder / "tests" / "test_eval.py").read_text() == THRESHOLD
     await assert_decoupled_alignment_and_bug_cache(services, services.sensor._thread_for(finding["run_id"]))
+    await assert_min_severity_filtering(client, ws, services, tmp_path)
 
 
 def assert_reported_fix_statuses(reviewer, owner, thread_id, stray_id):
@@ -608,8 +609,7 @@ async def assert_decoupled_alignment_and_bug_cache(services, owner):
         services.sensor.save_settings(before)
 
 
-async def test_min_severity_filters_display_and_steering_without_losing_history(coding, tmp_path):
-    client, ws, services = coding
+async def assert_min_severity_filtering(client, ws, services, tmp_path):
     repo = tmp_path / "sev"
     repo.mkdir()
     (repo / "app.py").write_text("x = 1\n")
