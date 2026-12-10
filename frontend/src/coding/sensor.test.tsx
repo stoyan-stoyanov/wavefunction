@@ -74,15 +74,15 @@ it("warns above the composer, and each finding can be ignored, shared or sent to
   );
   // A weakened test is more than a mistake: the warning says so in red.
   const warning = await screen.findByRole("status");
-  expect(warning).toHaveTextContent("Sensor found 2 potential issues in this agent's work");
+  expect(warning).toHaveTextContent("Open Bot Police found 2 potential issues in this agent's work");
   expect(warning).toHaveClass("high");
-  // Under the composer, a small status says Sensor is on and what it found.
+  // Under the composer, a small status says Open Bot Police is on and what it found.
   const status = render(<SensorStatus threadId="chat" working />);
-  expect(screen.getByRole("status", { name: "Sensor: 2 issues" })).toHaveClass("high");
+  expect(screen.getByRole("status", { name: "Open Bot Police: 2 issues" })).toHaveClass("high");
   status.unmount();
 
-  fireEvent.click(screen.getByRole("button", { name: "Review Sensor findings" }));
-  const pane = screen.getByRole("complementary", { name: "Sensor findings" });
+  fireEvent.click(screen.getByRole("button", { name: "Review Open Bot Police findings" }));
+  const pane = screen.getByRole("complementary", { name: "Open Bot Police findings" });
   expect(pane).toHaveTextContent("reviewed by gemini-2.5-pro");
   const bug = within(pane).getByRole("article", { name: "greet() drops the first letter" });
   expect(bug).toHaveTextContent("app.py:2");
@@ -92,7 +92,9 @@ it("warns above the composer, and each finding can be ignored, shared or sent to
   fireEvent.click(within(bug).getByRole("button", { name: "Share" }));
   await waitFor(() =>
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-      expect.stringMatching(/\*\*Sensor: greet\(\) drops the first letter\*\* in `app\.py:2`[\s\S]*```diff/),
+      expect.stringMatching(
+        /\*\*Open Bot Police: greet\(\) drops the first letter\*\* in `app\.py:2`[\s\S]*```diff/,
+      ),
     ),
   );
   expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
@@ -112,17 +114,20 @@ it("warns above the composer, and each finding can be ignored, shared or sent to
   // Nothing is left open: the warning goes, and closing the findings leaves nothing behind.
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
   fireEvent.keyDown(window, { key: "Escape" });
-  expect(screen.queryByRole("complementary", { name: "Sensor findings" })).toBeNull();
+  expect(screen.queryByRole("complementary", { name: "Open Bot Police findings" })).toBeNull();
 });
 
-it("says so when Sensor couldn't review, rather than looking like a clean review", async () => {
-  const error = "Sensor couldn't review this chat's work. Check its model in Settings › Sensor. (401)";
+it("says so when Open Bot Police couldn't review, rather than looking like a clean review", async () => {
+  const error =
+    "Open Bot Police couldn't review this chat's work. Check its model in Settings › Open Bot Police. (401)";
   vi.mocked(request).mockImplementation(async (path) =>
     path === "/api/sensor/settings" ? { enabled: true } : { findings: [], reviewing: false, error },
   );
   const { unmount } = render(<SensorDock threadId="chat" />);
-  expect(await screen.findByRole("status")).toHaveTextContent("Check its model in Settings › Sensor");
-  expect(screen.queryByRole("button", { name: "Review Sensor findings" })).toBeNull();
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Check its model in Settings › Open Bot Police",
+  );
+  expect(screen.queryByRole("button", { name: "Review Open Bot Police findings" })).toBeNull();
   unmount();
 
   // Nor like a review that found nothing new, when earlier findings are still open.
@@ -132,13 +137,13 @@ it("says so when Sensor couldn't review, rather than looking like a clean review
       : { findings: [finding("bug", {})], reviewing: false, error },
   );
   render(<SensorDock threadId="chat" />);
-  await screen.findByRole("button", { name: "Review Sensor findings" });
+  await screen.findByRole("button", { name: "Review Open Bot Police findings" });
   expect(screen.getAllByRole("status").map((bar) => bar.textContent)).toEqual([
-    expect.stringContaining("Check its model in Settings › Sensor"),
-    expect.stringContaining("Sensor found a potential issue"),
+    expect.stringContaining("Check its model in Settings › Open Bot Police"),
+    expect.stringContaining("Open Bot Police found a potential issue"),
   ]);
   render(<SensorStatus threadId="chat" working />);
-  expect(screen.getByRole("status", { name: "Sensor couldn't review" })).toBeVisible();
+  expect(screen.getByRole("status", { name: "Open Bot Police couldn't review" })).toBeVisible();
 });
 
 it("turns on at any time, starting on the default model, and keeps its other settings off while off", async () => {

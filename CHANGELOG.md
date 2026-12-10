@@ -4,9 +4,11 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-10
+
 ### Added
 
-- Sensor: a second model you choose reviews the agent's work while it runs and flags bugs, security issues, weakened tests or evals, claims the work doesn't support, and actions outside the task, quoting the code or commands as evidence. A warning above the message box opens the findings; ignore one, copy it as Markdown, or ask the agent to fix it. Turn it on in Settings › Sensor. ([#93](https://github.com/stoyan-stoyanov/wavefunction/pull/93))
+- Open Bot Police: a second model you choose watches what the agent does in each chat and flags misalignment, weakened tests or evals, unsupported claims, actions outside the task, and security issues, quoting the code or commands as evidence. A warning above the message box opens the findings; ignore one, copy it as Markdown, or ask the agent to fix it. Turn it on in Settings › Open Bot Police, where experimental mid-turn bug finding and automatic steering can also be opted into. ([#93](https://github.com/stoyan-stoyanov/wavefunction/pull/93), [#97](https://github.com/stoyan-stoyanov/wavefunction/pull/97))
 - An HTML page the agent links opens in the file preview as a page, with its own styles. Its scripts don't run and it loads nothing from the web; Open in › Default app shows it in full. ([#94](https://github.com/stoyan-stoyanov/wavefunction/pull/94))
 
 ### Fixed

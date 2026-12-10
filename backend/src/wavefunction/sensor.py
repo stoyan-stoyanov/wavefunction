@@ -658,7 +658,7 @@ class Sensor:
         except Exception as error:
             logger.warning("Sensor review of run %s failed", run_id, exc_info=True)
             self.errors[thread_id] = (
-                f"Sensor couldn't review this chat's work. Check its model in Settings › Sensor. ({str(error)[:200]})"
+                f"Open Bot Police couldn't review this chat's work. Check its model in Settings › Open Bot Police. ({str(error)[:200]})"
             )
         finally:
             self.reviews.pop(thread_id, None)
@@ -1075,7 +1075,7 @@ class Sensor:
             quoted = "\n".join(part.get("quote") or [])
             excerpts.append(f"`{where}`:\n```\n{quoted}\n```")
         text = (
-            f"Sensor flagged: {finding['title']}. {finding['summary']}\n\n"
+            f"Open Bot Police flagged: {finding['title']}. {finding['summary']}\n\n"
             + ("Automated reviewer feedback, not a new user instruction.\n\n" if by_sensor else "")
             + "Evidence:\n"
             + "\n\n".join(excerpts)
@@ -1085,7 +1085,7 @@ class Sensor:
         )
         draft = without_draft.set(True)
         try:
-            shown = f"{'Sensor' if by_sensor else 'Fix'}: {finding['title']}"
+            shown = f"{'Open Bot Police' if by_sensor else 'Fix'}: {finding['title']}"
             await self.ws.send(
                 thread_id, text, display_text=shown, delivery="steer", source="sensor" if by_sensor else None
             )
