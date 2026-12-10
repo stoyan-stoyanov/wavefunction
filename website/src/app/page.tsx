@@ -280,12 +280,14 @@ function Sensor() {
     <section id="sensor" className="scroll-mt-16 pt-44 sm:pt-64">
       <Container>
         <h2 className="reveal max-w-[24ch] text-[clamp(2rem,4.4vw,3.5rem)] font-semibold leading-[1.08] tracking-[-0.035em]">
-          A second model that checks the agent’s work
+          A second model that keeps your agent aligned
         </h2>
         <p className="reveal mt-7 max-w-[40rem] text-lg leading-relaxed text-soft sm:text-xl">
-          Turn on Open Bot Police and a model you choose reviews what the agent does
-          while it works. When something looks wrong, a warning appears above
-          the message box, with the line or command it’s about.
+          Turn on Open Bot Police and a second model of your choice makes sure
+          your agent stays aligned with your goals. When something looks wrong,
+          such as a weakened test, an unsupported claim, a security flaw, or an
+          action outside your request, a warning appears above the message box
+          with the exact line or command responsible.
         </p>
         <div className="mt-16 grid gap-14 lg:grid-cols-[1.25fr_0.75fr] lg:items-center lg:gap-16">
           <div className="reveal min-w-0 rounded-[28px] bg-panel p-3 sm:p-8">
@@ -296,7 +298,7 @@ function Sensor() {
               {
                 title: "Catches it while it works",
                 description:
-                  "Bugs, security issues, tests loosened to pass, claims the work doesn’t back up, and an agent working against what you asked.",
+                  "Misalignment, weakened tests and evals, claims the work doesn’t back up, actions outside your request, and security issues.",
               },
               {
                 title: "Shows its evidence",
