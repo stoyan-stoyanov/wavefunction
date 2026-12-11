@@ -4,11 +4,11 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 ## Unreleased
 
-## Unreleased
+## 0.7.1 - 2026-12-11
 
 ### Added
 
-- Open Bot Police: choose a **Minimum severity** (`High only`, `Medium and high`, or `All`) in Settings › Open Bot Police. Defaults to `Medium and high`; lower-severity issues stay stored in history if you change this later.
+- Open Bot Police: choose a **Minimum severity** (`High only`, `Medium and high`, or `All`) in Settings › Open Bot Police. Defaults to `Medium and high`; lower-severity issues stay stored in history if you change this later. ([#106](https://github.com/stoyan-stoyanov/wavefunction/pull/106))
 
 ## 0.7.0 - 2026-12-10
 
