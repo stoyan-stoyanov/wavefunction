@@ -445,6 +445,8 @@ async def verify(args):
             for run_id, task in list(services.runtime.tasks.items()):
                 if not task.done():
                     await services.runtime.cancel(run_id)
+            # As the app's shutdown does: Sensor's reviews stop before the conversations close.
+            await services.sensor.close()
             await services.runtime.aclose()
             await services.computer.shutdown()
             await services.coding_workspace.terminals.shutdown()

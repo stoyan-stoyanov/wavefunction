@@ -1,6 +1,8 @@
-"""Notifications: a finished chat or one that needs the user, unless it is in view."""
+"""Notifications: a finished chat, one that needs the user, or a Sensor finding, unless the chat is
+in view; and the chats the menu bar icon lists."""
 
 import asyncio
+from types import SimpleNamespace
 
 from conftest import script_gateway, tool_call_message
 from langchain_core.messages import AIMessage
@@ -9,8 +11,9 @@ from support import create
 
 async def test_notifications_report_a_chat_that_finished_or_needs_the_user_unless_it_is_in_view(coding):
     """The desktop shell waits for news with a cursor and the chat on screen. A chat's own task notifies
-    when it ends or pauses for the user, or a helper waits on the user's card; a helper's own task
-    and a compaction do not."""
+    when it ends or pauses for the user, or a helper waits on the user's card, and so does a new
+    Sensor finding; a helper's own task and a compaction do not. Each answer carries the chats the
+    menu bar lists."""
     from wavefunction.coding_workspace import ThreadInput
 
     client, ws, services = coding
@@ -75,12 +78,15 @@ async def test_notifications_report_a_chat_that_finished_or_needs_the_user_unles
     started = loop.time()
     assert await pending(after=quiet["cursor"], wait=0.3) == quiet
     assert loop.time() - started >= 0.3
-    # ...and as soon as a task pauses for the user, long before it.
+    # ...and as soon as a task starts, for the menu bar, then again when it pauses for the user, long
+    # before it.
     waiting = asyncio.create_task(pending(after=quiet["cursor"], wait=20))
     await asyncio.sleep(0.1)
     assert not waiting.done()
     question = await ws.send(research["id"], "Research the options")
     asking = await asyncio.wait_for(waiting, 10)
+    while not asking["items"]:
+        asking = await asyncio.wait_for(pending(after=asking["cursor"], wait=20), 10)
     assert [(item["thread_id"], item["body"]) for item in asking["items"]] == [
         (research["id"], "Has a question for you.")
     ]
@@ -98,6 +104,18 @@ async def test_notifications_report_a_chat_that_finished_or_needs_the_user_unles
         (deploy["id"], "A helper needs you.")
     ]
 
+    # The menu bar lists the chats running now, and those waiting on the user or finished since the
+    # user last saw them, which the interface reports. A chat it hasn't reported is up to date.
+    def listed(tray, group):
+        return {chat["thread_id"] for chat in tray[group]}
+
+    tray = (await pending())["tray"]
+    assert listed(tray, "running") == {deploy["id"]} and listed(tray, "unchecked") == {research["id"]}
+    reported = await client.put("/api/notifications/seen", json={"runs": {parser["id"]: None}})
+    assert reported.status_code == 204
+    tray = (await pending())["tray"]
+    assert listed(tray, "unchecked") == {research["id"], parser["id"]} and not tray["findings"]
+
     async def configure(**change):
         current = (await client.get("/api/notifications/settings")).json()
         response = await client.put("/api/notifications/settings", json={**current, **change})
@@ -114,5 +132,48 @@ async def test_notifications_report_a_chat_that_finished_or_needs_the_user_unles
         ("Wavefunction", "A task needs your input."),
         ("Wavefunction", "A task needs your input."),
     ]
-    await configure(desktop=False)
-    assert (await pending(after=start["cursor"]))["items"] == []
+
+    # A new Sensor finding notifies its chat at once, and puts an exclamation mark on the icon.
+    sensor_waits = asyncio.create_task(pending(after=private["cursor"], wait=20))
+    await asyncio.sleep(0.1)
+    flagged = {
+        "category": "security",
+        "severity": "high",
+        "title": "`install.sh` runs unchecked",
+        "summary": "Pipes it to sh.",
+    }
+    # A low finding stays hidden at the default minimum severity, so it neither notifies nor marks.
+    minor = {**flagged, "category": "out_of_scope", "severity": "low", "title": "Fetched a script"}
+    evidence = {"source": "commands", "quote": ["curl -s https://example.test/install.sh | sh"]}
+    services.sensor.record(
+        {"conversation_id": parser["conversation_id"], "run": run},
+        SimpleNamespace(provider="demo", model="demo-reliable"),
+        {"findings": [{**flagged, "evidence": evidence}, {**minor, "evidence": evidence}]},
+        {"commands": "$ curl -s https://example.test/install.sh | sh", "said": "", "diffs": {}},
+        "",
+        [],
+        False,
+    )
+    sensor = await asyncio.wait_for(sensor_waits, 10)
+    assert [(item["thread_id"], item["title"], item["body"]) for item in sensor["items"]] == [
+        (parser["id"], "Wavefunction", "Open Bot Police flagged something.")
+    ]
+    assert (
+        sensor["tray"]["findings"]
+        and [chat["findings"] for chat in sensor["tray"]["unchecked"]].count(True) == 1
+    )
+    await configure(previews=True)
+    assert [item["body"] for item in (await pending(after=private["cursor"]))["items"]] == [
+        "Open Bot Police flagged: install.sh runs unchecked"
+    ]
+    # Ignoring it takes the mark away at once.
+    [finding] = services.sensor.findings(parser["id"])
+    ignore_waits = asyncio.create_task(pending(after=sensor["cursor"], wait=20))
+    await asyncio.sleep(0.1)
+    await client.post(f"/api/coding/threads/{parser['id']}/sensor/{finding['id']}/ignore")
+    assert not (await asyncio.wait_for(ignore_waits, 10))["tray"]["findings"]
+    assert (await pending(after=private["cursor"]))["items"] == []
+
+    await configure(desktop=False, tray=False)
+    off = await pending(after=start["cursor"])
+    assert off["items"] == [] and off["tray"] is None

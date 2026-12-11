@@ -183,6 +183,21 @@ async def test_file_boundary_and_concurrent_edit_protection(coding, tmp_path, mo
     for path in ["../outside.txt", str(outside), "escape", ".git/config"]:
         assert (await client.get(preview, params={"path": path})).status_code == 422, path
     assert (await client.get(preview, params={"path": "out/missing.pdf"})).status_code == 404
+    # An HTML page is framed at an address of its own, where its links reach the files beside it,
+    # within the same boundary, and its own policy runs its scripts but keeps out the web.
+    (folder / "out" / "gallery.html").write_text('<img src="chart.png">')
+    (folder / "out" / "chart.png").write_bytes(b"synthetic png")
+    address = (await client.post(preview + "/page", json={"path": "out/gallery.html"})).json()["url"]
+    page = await client.get(address)
+    assert page.text == '<img src="chart.png">' and page.headers["content-type"].startswith("text/html")
+    policy = page.headers["content-security-policy"]
+    assert policy.startswith("sandbox allow-scripts;") and "default-src 'self' data: blob:;" in policy
+    # The sandboxed page has no origin, so its module scripts and fetches need CORS.
+    beside = await client.get(address.replace("gallery.html", "chart.png"), headers={"Origin": "null"})
+    assert beside.content == b"synthetic png" and beside.headers["access-control-allow-origin"] == "null"
+    for path in ["%2E%2E/%2E%2E/outside.txt", "%2E%2E/escape", "%2E%2E/.git/config", "missing.png"]:
+        assert (await client.get(address.replace("gallery.html", path))).status_code == 404, path
+    assert (await client.get(address.replace(address.split("/")[3], "unknown"))).status_code == 404
     launched = []
 
     async def fake_exec(*command, **kwargs):

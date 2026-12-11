@@ -4,6 +4,15 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 ## Unreleased
 
+### Added
+
+- A menu bar icon (the system tray on Linux) lists the chats running now and those you haven't checked since they finished or started waiting on you. Choose one to open it. Turn it off in Settings › Notifications. ([#95](https://github.com/stoyan-stoyanov/wavefunction/pull/95))
+- A new Open Bot Police finding shows a notification, and an exclamation mark on the menu bar icon until you deal with it. ([#95](https://github.com/stoyan-stoyanov/wavefunction/pull/95))
+
+### Changed
+
+- An HTML page the agent links runs its scripts in the file preview, and the pictures, styles and scripts beside it load, so a gallery or chart the agent made shows as it would in a browser. It still loads nothing from the web and can't reach the app. ([#95](https://github.com/stoyan-stoyanov/wavefunction/pull/95))
+
 ## 0.7.1 - 2026-12-11
 
 ### Added

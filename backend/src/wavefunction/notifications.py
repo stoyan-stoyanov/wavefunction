@@ -1,8 +1,10 @@
-"""Desktop notifications for a chat's task that finished or needs the user while the chat is not in view.
+"""Desktop notifications for a chat's task that finished or needs the user, or a new Sensor finding,
+while the chat is not in view; and the chats the menu bar icon lists.
 
-The desktop shell keeps one request waiting for them (`wait`), answered as soon as a task ends or
-pauses, and shows each one as a macOS notification unless its chat is on screen. Helpers never
-notify: their main chat does, when it finishes or while a helper waits on the user's card.
+The desktop shell keeps one request waiting for them (`wait`), answered as soon as a task starts,
+ends or pauses, or Sensor's findings change, and shows each notification unless its chat is on
+screen. Helpers never notify: their main chat does, when it finishes or while a helper waits on the
+user's card.
 """
 
 from __future__ import annotations
@@ -14,8 +16,9 @@ from contextlib import suppress
 from typing import Any
 
 from .repository import now_iso
+from .sensor import load_settings, visible_severities
 
-DEFAULTS = {"desktop": True, "input": True, "sound": True, "previews": True}
+DEFAULTS = {"desktop": True, "input": True, "sound": True, "previews": True, "tray": True}
 FINISHED = ("run_completed", "run_failed")
 NEEDS_INPUT = {
     "run_questions": "Has a question for you.",
@@ -25,30 +28,46 @@ NEEDS_INPUT = {
     # Written on the main task, held open until the user answers its helper's card.
     "helper_waiting": "A helper needs you.",
 }
+# What else changes which chats run or wait on the user, for the menu bar.
+TRAY_EVENTS = {
+    "run_queued",
+    "run_started",
+    "run_cancelled",
+    "questions_answered",
+    "approval_decided",
+    "helper_resolved",
+}
+SENSOR = "sensor_finding"
+ACTIVE = ("queued", "running")
+# The most chats the menu bar lists in each group.
+TRAY_LIMIT = 10
 # Read per request; a burst longer than this is picked up by the next ones.
 BATCH = 20
 
 
 class TaskNews:
-    """Wakes requests waiting for a task to end or pause. Rung by whichever thread saves a run
-    event; when nobody waits that is a lock and a counter."""
+    """Wakes requests waiting for a task to start, end or pause. Rung by whichever thread saves a
+    run event; when nobody waits that is a lock and a counter."""
 
     def __init__(self) -> None:
         self.rings = 0
+        # Each chat's last finished task the user has seen, as the interface last reported it.
+        self.seen: dict[str, str | None] = {}
         self._lock = threading.Lock()
         self._waiting: set[asyncio.Future] = set()
         self._closed = False
 
     def ring(self, event_type: str) -> None:
-        if event_type in FINISHED or event_type in NEEDS_INPUT:
-            self._wake()
+        if event_type in FINISHED or event_type in NEEDS_INPUT or event_type in TRAY_EVENTS:
+            self.wake()
 
     def close(self) -> None:
         """The server is stopping: answer every waiting request now, and any later one at once."""
         self._closed = True
-        self._wake()
+        self.wake()
 
-    def _wake(self) -> None:
+    def wake(self) -> None:
+        """Answer the waiting requests now: something they report has changed."""
         with self._lock:
             self.rings += 1
             waiting, self._waiting = self._waiting, set()
@@ -125,7 +144,13 @@ def _excerpt(text: str | None, limit: int = 180) -> str:
 
 def _notice(event: dict[str, Any], thread: dict[str, Any], previews: bool) -> dict[str, str]:
     kind = event["event_type"]
-    if kind == "run_completed":
+    if kind == SENSOR:
+        body = (
+            ("Open Bot Police flagged: " + _excerpt(_plain(event["text"]), 160))
+            if previews
+            else "Open Bot Police flagged something."
+        )
+    elif kind == "run_completed":
         body = (_excerpt(_plain(event["text"])) or "Finished.") if previews else "A task finished."
     elif kind == "run_failed":
         body = (
@@ -144,13 +169,15 @@ def _notice(event: dict[str, Any], thread: dict[str, Any], previews: bool) -> di
 async def wait_pending(
     workspace, news: TaskNews, after: str | None, visible: str | None, wait: float
 ) -> dict[str, Any]:
-    """`pending`, but with nothing to show it waits up to `wait` seconds for a task to end or pause."""
-    seen = news.rings
+    """`pending`, but with nothing to show it waits up to `wait` seconds for news; with the menu
+    bar's chats as they are when it answers, unless the menu bar icon is off."""
+    rings = news.rings
     result = pending(workspace, after, visible)
     if after and wait and not result["items"]:
-        await news.wait(seen, wait)
+        await news.wait(rings, wait)
         result = pending(workspace, result["cursor"], visible)
-    return result
+    shown = settings(workspace.services.repository)["tray"]
+    return {**result, "tray": tray(workspace, news.seen) if shown else None}
 
 
 def pending(workspace, after: str | None, visible: str | None) -> dict[str, Any]:
@@ -161,14 +188,18 @@ def pending(workspace, after: str | None, visible: str | None) -> dict[str, Any]
     """
     repository = workspace.services.repository
     prefs = settings(repository)
+    result: dict[str, Any] = {"cursor": after or now_iso(), "sound": prefs["sound"], "items": []}
     if not after:
-        return {"cursor": now_iso(), "sound": prefs["sound"], "items": []}
+        return result
     events = repository.task_endings(workspace.agent_id, after, FINISHED + tuple(NEEDS_INPUT), BATCH)
-    cursor = events[-1]["created_at"] if events else after
-    wanted = FINISHED + (tuple(NEEDS_INPUT) if prefs["input"] else ())
+    # Sensor's findings join the task events in the order they happened, under the same cursor.
+    events = sorted(events + _new_findings(workspace, after), key=lambda event: event["created_at"])[:BATCH]
+    if events:
+        result["cursor"] = events[-1]["created_at"]
+    wanted = FINISHED + (tuple(NEEDS_INPUT) if prefs["input"] else ()) + (SENSOR,)
     events = [event for event in events if event["event_type"] in wanted]
     if not prefs["desktop"] or not events:
-        return {"cursor": cursor, "sound": prefs["sound"], "items": []}
+        return result
     conversations = list({event["conversation_id"] for event in events})
     with workspace.db() as db:
         threads = {
@@ -187,4 +218,90 @@ def pending(workspace, after: str | None, visible: str | None) -> dict[str, Any]
             # A later event replaces an earlier one for the same chat.
             items.pop(thread["id"], None)
             items[thread["id"]] = _notice(event, thread, prefs["previews"])
-    return {"cursor": cursor, "sound": prefs["sound"], "items": list(items.values())}
+    result["items"] = list(items.values())
+    return result
+
+
+def _shown(workspace) -> tuple[str, ...]:
+    """The severities Sensor shows: a finding below its minimum severity doesn't notify or mark the icon."""
+    return visible_severities(load_settings(workspace.services.repository)["min_severity"])
+
+
+def _new_findings(workspace, after: str) -> list[dict[str, Any]]:
+    """Sensor's findings since `after` that are still open and shown, shaped as their chat's task events."""
+    shown = _shown(workspace)
+    with workspace.db() as db:
+        return [
+            dict(row)
+            for row in db.execute(
+                f"SELECT '{SENSOR}' AS event_type, f.created_at, t.conversation_id, f.title AS text "
+                "FROM sensor_findings f JOIN coding_threads t ON t.id = f.thread_id "
+                "WHERE f.created_at > ? AND f.status = 'open' "
+                f"AND f.severity IN ({','.join('?' for _ in shown)}) ORDER BY f.created_at LIMIT ?",
+                (after, *shown, BATCH),
+            )
+        ]
+
+
+def tray(workspace, seen: dict[str, str | None]) -> dict[str, Any]:
+    """The chats the menu bar lists: those running now, and those that finished or wait on the user
+    and haven't been opened since, or have open Sensor findings. `seen` holds each chat's last
+    finished task the user has seen; as in the sidebar, a chat it doesn't hold is up to date."""
+    shown = _shown(workspace)
+    with workspace.db() as db:
+        threads = [
+            dict(row)
+            for row in db.execute(
+                "SELECT id, title, conversation_id, parent_thread_id, archived FROM coding_threads "
+                "ORDER BY updated_at DESC"
+            )
+        ]
+        flagged = {
+            row[0]
+            for row in db.execute(
+                "SELECT DISTINCT thread_id FROM sensor_findings WHERE status = 'open' "
+                f"AND severity IN ({','.join('?' for _ in shown)})",
+                shown,
+            )
+        }
+    runs = workspace.services.repository.conversation_summaries(
+        workspace.agent_id, [thread["conversation_id"] for thread in threads]
+    )
+    # A chat waits on the user when its task does, or a helper's does: a helper's questions are its
+    # main agent's to answer.
+    by_id = {thread["id"]: thread for thread in threads}
+    waiting: set[str] = set()
+    for thread in threads:
+        run = runs[thread["conversation_id"]]
+        if run["status"].startswith("waiting_") and not (
+            thread["parent_thread_id"] and run["asks_questions"]
+        ):
+            current: dict[str, Any] | None = thread
+            while current and current["id"] not in waiting:
+                waiting.add(current["id"])
+                current = by_id.get(current["parent_thread_id"] or "")
+    running: list[dict[str, Any]] = []
+    unchecked: list[dict[str, Any]] = []
+    for thread in threads:
+        if thread["parent_thread_id"] or thread["archived"]:
+            continue
+        run = runs[thread["conversation_id"]]
+        finished = run["last_finished_run_id"]
+        chat = {
+            "thread_id": thread["id"],
+            "title": "New session"
+            if thread["title"] in ("New chat", "New conversation")
+            else thread["title"],
+            "findings": thread["id"] in flagged,
+        }
+        if thread["id"] in waiting:
+            unchecked.append(chat)
+        elif run["status"] in ACTIVE:
+            running.append(chat)
+        elif (finished and thread["id"] in seen and seen[thread["id"]] != finished) or chat["findings"]:
+            unchecked.append(chat)
+    return {
+        "running": running[:TRAY_LIMIT],
+        "unchecked": unchecked[:TRAY_LIMIT],
+        "findings": any(chat["findings"] for chat in running + unchecked),
+    }

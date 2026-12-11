@@ -135,10 +135,8 @@ it("opens web links natively and previews linked files beside a still-usable com
     const kind = name.endsWith(".csv") ? ("table" as const) : ("text" as const);
     return { path: `/repo/${path}`, name, kind, size: 40, previewable: true, openable: true };
   });
-  const page = "<h1>Totals</h1>";
-  vi.spyOn(codingApi, "filePreviewText").mockImplementation(async (_thread, path) =>
-    path.endsWith(".html") ? page : 'region,total\nNorth,"1,200"\n',
-  );
+  vi.spyOn(codingApi, "filePreviewText").mockResolvedValue('region,total\nNorth,"1,200"\n');
+  const pages = vi.spyOn(codingApi, "previewPage").mockResolvedValue("/api/pages/token/out/report.html");
   const openFile = vi.spyOn(codingApi, "openFile").mockResolvedValue(undefined);
   vi.spyOn(codingApi, "linkPreview").mockImplementation(async (url) => ({
     url,
@@ -184,12 +182,13 @@ it("opens web links natively and previews linked files beside a still-usable com
   await waitFor(() => expect(openFile).toHaveBeenCalledWith(thread.id, "/repo/out/totals.csv", "app"));
   fireEvent.click(within(pane).getByRole("button", { name: "Close preview" }));
   expect(screen.queryByRole("complementary", { name: "Preview of totals.csv" })).toBeNull();
-  // A web page is drawn as one, sandboxed so it runs nothing.
+  // A web page is drawn as one, at an address of its own, sandboxed so its scripts can't reach the app.
   fireEvent.click(screen.getByRole("link", { name: "the report" }));
   const report = await screen.findByRole("complementary", { name: "Preview of report.html" });
   const frame = await within(report).findByTitle("report.html");
-  expect(frame).toHaveAttribute("sandbox", "");
-  expect(frame).toHaveAttribute("srcdoc", page);
+  expect(pages).toHaveBeenCalledWith(thread.id, "/repo/out/report.html");
+  expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+  expect(frame).toHaveAttribute("src", "/api/pages/token/out/report.html");
 });
 
 it("runs a command the agent shared in a new terminal of its chat, shown in the Terminal tab", async () => {
