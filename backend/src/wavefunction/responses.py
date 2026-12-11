@@ -1055,7 +1055,8 @@ class SensorSettings(TypedDict):
     extra: str
     reasoning: bool
     timing: Literal["working", "turn_end"]
-    # Send new medium and high findings to the agent while it works, as Ask agent to fix does.
+    min_severity: Literal["high", "medium", "low"]
+    # Send new findings at or above min_severity (medium/high) to the agent while it works.
     steer: bool
 
 

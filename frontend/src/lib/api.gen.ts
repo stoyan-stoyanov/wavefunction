@@ -4085,6 +4085,11 @@ export interface components {
              * @enum {string}
              */
             timing: "working" | "turn_end";
+            /**
+             * Min Severity
+             * @enum {string}
+             */
+            min_severity: "high" | "medium" | "low";
             /** Steer */
             steer: boolean;
         };
@@ -4114,6 +4119,12 @@ export interface components {
              * @enum {string}
              */
             timing: "working" | "turn_end";
+            /**
+             * Min Severity
+             * @default medium
+             * @enum {string}
+             */
+            min_severity: "high" | "medium" | "low";
             /**
              * Steer
              * @default false

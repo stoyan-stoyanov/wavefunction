@@ -168,6 +168,7 @@ it("turns on at any time, starting on the default model, and keeps its other set
     extra: "",
     reasoning: true,
     timing: "working",
+    min_severity: "medium",
     steer: false,
   };
   vi.mocked(request).mockImplementation(async (_path, init) => {
@@ -188,10 +189,15 @@ it("turns on at any time, starting on the default model, and keeps its other set
   ])
     expect(screen.getByRole("switch", { name })).toBeDisabled();
   expect(screen.getByRole("textbox", { name: "Also look for" })).toBeDisabled();
+  expect(screen.getByRole("combobox", { name: "Minimum severity" })).toBeDisabled();
   fireEvent.click(sensor);
   await waitFor(() => expect(saved).toMatchObject({ enabled: true, model: chats }));
   await waitFor(() => expect(screen.getByRole("switch", { name: "Misalignment" })).toBeEnabled());
   expect(screen.getByRole("switch", { name: "Misalignment" })).toBeChecked();
   expect(screen.getByRole("switch", { name: "Bugs" })).not.toBeChecked();
   expect(screen.getByRole("switch", { name: "Ask the agent to fix" })).not.toBeChecked();
+  const minSeverity = screen.getByRole("combobox", { name: "Minimum severity" });
+  expect(minSeverity).toHaveValue("medium");
+  fireEvent.change(minSeverity, { target: { value: "high" } });
+  await waitFor(() => expect(saved).toMatchObject({ min_severity: "high" }));
 });

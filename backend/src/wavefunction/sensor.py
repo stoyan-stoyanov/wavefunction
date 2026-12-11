@@ -52,6 +52,7 @@ DEFAULTS: dict[str, Any] = {
     "extra": "",
     "reasoning": True,
     "timing": "working",
+    "min_severity": "medium",
     "steer": False,
 }
 # With "Ask the agent to fix" on, how many findings may steer one turn of the agent.
@@ -126,7 +127,18 @@ def load_settings(repository) -> dict[str, Any]:
     stored = repository.get_setting(SETTING, {})
     settings = {**DEFAULTS, **(stored if isinstance(stored, dict) else {})}
     settings["categories"] = [c for c in settings["categories"] if c in CATEGORIES]
+    if settings["min_severity"] not in SEVERITIES:
+        settings["min_severity"] = "medium"
     return settings
+
+
+def visible_severities(min_severity: str) -> tuple[str, ...]:
+    """Severities shown to the user for `min_severity`."""
+    if min_severity == "high":
+        return ("high",)
+    if min_severity == "medium":
+        return ("high", "medium")
+    return SEVERITIES
 
 
 def alignment_categories(settings: dict[str, Any]) -> list[str]:
@@ -834,12 +846,13 @@ class Sensor:
         text = "\n\n".join(filter(None, map(readable_reasoning, picked)))
         return text[-REASONING_CAP:]
 
-    def findings(self, thread_id: str) -> list[dict[str, Any]]:
+    def findings(self, thread_id: str, *, every: bool = False) -> list[dict[str, Any]]:
         with self.ws.db() as db:
             rows = db.execute(
                 "SELECT * FROM sensor_findings WHERE thread_id = ? ORDER BY created_at", (thread_id,)
             ).fetchall()
-        return [public(row) for row in rows]
+        shown = SEVERITIES if every else visible_severities(self.settings()["min_severity"])
+        return [public(row) for row in rows if row["severity"] in shown]
 
     def _should_review_bugs(self, settings: dict[str, Any], found: dict[str, Any], final: bool) -> bool:
         """Experimental bug pass runs only mid-turn (`timing == 'working'`, `not final`) on file diffs."""
@@ -874,7 +887,7 @@ class Sensor:
         ends_turn = final and run.get("kind") != "subagent"
         if found is None:
             if ends_turn:
-                self.record(owner, None, {}, None, "", self.findings(owner["id"]), True)
+                self.record(owner, None, {}, None, "", self.findings(owner["id"], every=True), True)
             return False
         run_alignment = has_alignment(settings)
         run_bugs = self._should_review_bugs(settings, found, final)
@@ -885,14 +898,14 @@ class Sensor:
             if sequence:
                 self.event_marks[run["id"]] = sequence
             if ends_turn and not found["more"]:
-                self.record(owner, None, {}, None, "", self.findings(owner["id"]), True)
+                self.record(owner, None, {}, None, "", self.findings(owner["id"], every=True), True)
             return found["more"]
         reasoning = (
             await self.reasoning(owner["conversation_id"], found["call_ids"], found["said_ids"])
             if settings["reasoning"]
             else ""
         )
-        known = self.findings(owner["id"])
+        known = self.findings(owner["id"], every=True)
         spec = ModelSpec.model_validate(settings["model"])
         request, task = self.asked(run)
         access = self.access(owner)
@@ -938,7 +951,7 @@ class Sensor:
                     bug_answer,
                     found,
                     reasoning,
-                    self.findings(owner["id"]),
+                    self.findings(owner["id"], every=True),
                     False,
                     settings=scoped_bugs,
                 )
@@ -962,8 +975,9 @@ class Sensor:
             for pending in self.services.repository.pending_conversation_runs(self.ws.agent_id, conversation)
             if pending["status"] == "running"
         }
+        eligible = ("high",) if self.settings()["min_severity"] == "high" else ("high", "medium")
         for row in added if turn in running else []:
-            if row["severity"] == "low" or self.steered.get(turn, 0) >= STEERS_PER_TURN:
+            if row["severity"] not in eligible or self.steered.get(turn, 0) >= STEERS_PER_TURN:
                 continue
             self.steered[turn] = self.steered.get(turn, 0) + 1
             try:
