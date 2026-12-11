@@ -72,4 +72,5 @@ class SensorSettingsUpdate(BaseModel):
     extra: str = Field(default="", max_length=2000)
     reasoning: bool = True
     timing: Literal["working", "turn_end"] = "working"
+    min_severity: Literal["high", "medium", "low"] = "medium"
     steer: bool = False

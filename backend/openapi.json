@@ -13957,6 +13957,15 @@
             ],
             "title": "Timing"
           },
+          "min_severity": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Min Severity"
+          },
           "steer": {
             "type": "boolean",
             "title": "Steer"
@@ -13970,6 +13979,7 @@
           "extra",
           "reasoning",
           "timing",
+          "min_severity",
           "steer"
         ],
         "title": "SensorSettings"
@@ -14025,6 +14035,16 @@
             ],
             "title": "Timing",
             "default": "working"
+          },
+          "min_severity": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Min Severity",
+            "default": "medium"
           },
           "steer": {
             "type": "boolean",

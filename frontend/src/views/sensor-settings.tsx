@@ -281,6 +281,25 @@ export function SensorSettings() {
                   />
                 }
               />
+              <SettingsRow
+                title="Minimum severity"
+                description="Only issues at or above this level show or steer. Lower ones stay in history if you change this later."
+                control={
+                  <select
+                    aria-label="Minimum severity"
+                    disabled={locked}
+                    value={settings.min_severity}
+                    onChange={(event) =>
+                      void save({ min_severity: event.target.value as Settings["min_severity"] })
+                    }
+                    className="h-8 rounded-md border border-border bg-background px-2 text-sm"
+                  >
+                    <option value="high">High only</option>
+                    <option value="medium">Medium and high</option>
+                    <option value="low">All (including low)</option>
+                  </select>
+                }
+              />
             </div>
           </NativeSection>
           <ExperimentalSection settings={settings} disabled={locked} onSave={save} />

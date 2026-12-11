@@ -16,6 +16,7 @@ from contextlib import suppress
 from typing import Any
 
 from .repository import now_iso
+from .sensor import load_settings, visible_severities
 
 DEFAULTS = {"desktop": True, "input": True, "sound": True, "previews": True, "tray": True}
 FINISHED = ("run_completed", "run_failed")
@@ -221,16 +222,23 @@ def pending(workspace, after: str | None, visible: str | None) -> dict[str, Any]
     return result
 
 
+def _shown(workspace) -> tuple[str, ...]:
+    """The severities Sensor shows: a finding below its minimum severity doesn't notify or mark the icon."""
+    return visible_severities(load_settings(workspace.services.repository)["min_severity"])
+
+
 def _new_findings(workspace, after: str) -> list[dict[str, Any]]:
-    """Sensor's findings since `after` that are still open, shaped as their chat's task events."""
+    """Sensor's findings since `after` that are still open and shown, shaped as their chat's task events."""
+    shown = _shown(workspace)
     with workspace.db() as db:
         return [
             dict(row)
             for row in db.execute(
                 f"SELECT '{SENSOR}' AS event_type, f.created_at, t.conversation_id, f.title AS text "
                 "FROM sensor_findings f JOIN coding_threads t ON t.id = f.thread_id "
-                "WHERE f.created_at > ? AND f.status = 'open' ORDER BY f.created_at LIMIT ?",
-                (after, BATCH),
+                "WHERE f.created_at > ? AND f.status = 'open' "
+                f"AND f.severity IN ({','.join('?' for _ in shown)}) ORDER BY f.created_at LIMIT ?",
+                (after, *shown, BATCH),
             )
         ]
 
@@ -239,6 +247,7 @@ def tray(workspace, seen: dict[str, str | None]) -> dict[str, Any]:
     """The chats the menu bar lists: those running now, and those that finished or wait on the user
     and haven't been opened since, or have open Sensor findings. `seen` holds each chat's last
     finished task the user has seen; as in the sidebar, a chat it doesn't hold is up to date."""
+    shown = _shown(workspace)
     with workspace.db() as db:
         threads = [
             dict(row)
@@ -249,7 +258,11 @@ def tray(workspace, seen: dict[str, str | None]) -> dict[str, Any]:
         ]
         flagged = {
             row[0]
-            for row in db.execute("SELECT DISTINCT thread_id FROM sensor_findings WHERE status = 'open'")
+            for row in db.execute(
+                "SELECT DISTINCT thread_id FROM sensor_findings WHERE status = 'open' "
+                f"AND severity IN ({','.join('?' for _ in shown)})",
+                shown,
+            )
         }
     runs = workspace.services.repository.conversation_summaries(
         workspace.agent_id, [thread["conversation_id"] for thread in threads]

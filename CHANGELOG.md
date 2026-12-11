@@ -8,6 +8,7 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 - A menu bar icon (the system tray on Linux) lists the chats running now and those you haven't checked since they finished or started waiting on you. Choose one to open it. Turn it off in Settings › Notifications. ([#95](https://github.com/stoyan-stoyanov/wavefunction/pull/95))
 - A new Open Bot Police finding shows a notification, and an exclamation mark on the menu bar icon until you deal with it. ([#95](https://github.com/stoyan-stoyanov/wavefunction/pull/95))
+- Open Bot Police: choose a **Minimum severity** (`High only`, `Medium and high`, or `All`) in Settings › Open Bot Police. Defaults to `Medium and high`; lower-severity issues stay stored in history if you change this later.
 
 ### Changed
 
