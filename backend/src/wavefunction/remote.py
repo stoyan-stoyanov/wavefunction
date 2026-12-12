@@ -16,6 +16,7 @@ from tempfile import NamedTemporaryFile
 from typing import Literal
 from urllib.parse import urlsplit
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 from websockets.asyncio.client import connect
@@ -259,13 +260,22 @@ class Remote:
         from .remote_channel import Channel, context
 
         ctx = context(device)
+        # Frozen Python can point at a build-machine CA directory. Use the same
+        # bundled roots as our HTTPS clients, keeping hostname verification on.
+        relay_tls = httpx.create_ssl_context(trust_env=False) if self.relay.startswith("wss:") else None
         loop = asyncio.get_running_loop()
         guest_end = 0.0
         delay = 1
         while self.active:
             try:
                 async with connect(
-                    self.relay, compression=None, max_size=32768, open_timeout=12, close_timeout=1, proxy=None
+                    self.relay,
+                    ssl=relay_tls,
+                    compression=None,
+                    max_size=32768,
+                    open_timeout=12,
+                    close_timeout=1,
+                    proxy=None,
                 ) as socket:
                     await socket.send("listen " + device["listen"])
                     if await asyncio.wait_for(socket.recv(), 10) != "ready":

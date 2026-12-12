@@ -1,5 +1,6 @@
 """Verify a disposable desktop and virtual passkey. Pass --local to keep both endpoints on loopback."""
 
+import argparse
 import base64
 import io
 import json
@@ -333,7 +334,9 @@ def check(browser, ui, token, folder):
     with phone.expect_websocket() as connection:
         phone.reload()
     click(phone, "Unlock")
-    phone.get_by_role("heading", name="Projects").wait_for()
+    # The Projects header renders before the list arrives. Advancing time
+    # during that request would trigger its timeout instead of a heartbeat.
+    phone.get_by_role("heading", name="Sandbox project", exact=True).wait_for()
     # No transcript poll runs on Projects. A remembered browser must still
     # contact the desktop before the transport's two-minute read timeout.
     with connection.value.expect_event("framesent", timeout=5000):
@@ -392,7 +395,40 @@ def check(browser, ui, token, folder):
     print("Revoked the open connection and cleared the browser.")
 
 
+def check_packaged(api, token):
+    """Use the shipped interpreter and its TLS roots for the hosted pairing handshake."""
+    with (
+        httpx.Client(base_url=api, headers={"Authorization": f"Bearer {token}"}, trust_env=False) as client,
+        sync_playwright() as playwright,
+    ):
+        browser = playwright.chromium.launch(channel="chrome")
+        try:
+            phone = browser.new_page()
+            client.put("/api/remote", json={"active": True}).raise_for_status()
+            invite = client.post("/api/remote/invite", json={"all_chats": True}).raise_for_status().json()
+            scan_in_app(phone, client.get("/api/remote").json()["origin"], invite["qr"].split(",")[1])
+            connect = phone.get_by_role("button", name="Connect once")
+            connect.or_(phone.get_by_role("heading", name="Disconnected")).wait_for(timeout=95000)
+            assert connect.is_visible(), "Pairing disconnected"
+            connect.click()
+            code = phone.locator(".output").inner_text()
+            assert re.fullmatch("[0-9]{6}", code) and code == client.get("/api/remote").json()["code"]
+            client.post(
+                f"/api/remote/{invite['id']}/confirm",
+                json={"name": "Test phone", "icon": "phone", "color": "blue", "control": True},
+            ).raise_for_status()
+            phone.get_by_role("heading", name="Projects").wait_for()
+            print("Packaged desktop paired through the hosted relay and opened Projects.")
+        finally:
+            browser.close()
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--local", action="store_true")
+    mode.add_argument("--backend", type=Path, help="test hosted pairing with a packaged engine")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="wavefunction-remote-") as tmp, ExitStack() as stack:
         token = secrets.token_hex(32)
         api_port = port()
@@ -402,7 +438,7 @@ def main():
             WAVEFUNCTION_DESKTOP_TOKEN=token,
             WAVEFUNCTION_DATA_DIR=tmp,
         )
-        if "--local" in sys.argv:
+        if args.local:
             web_port, relay_port = port(), port()
             origin = f"http://localhost:{web_port}"
             env.update(
@@ -422,6 +458,11 @@ def main():
                 origin,
             )
         api = "http://127.0.0.1:" + api_port
+        if args.backend:
+            command = [str(args.backend.resolve()), "--port", api_port, "--data-dir", tmp, "--token", token]
+            start(stack, command, env, api + "/health")
+            check_packaged(api, token)
+            return
         start(
             stack,
             ["backend/.venv/bin/python", "scripts/coding-fixture.py", "--port", api_port],
