@@ -15,7 +15,7 @@
         { "key": "Cache-Control", "value": "no-store" },
         {
           "key": "Permissions-Policy",
-          "value": "camera=(), microphone=(), geolocation=(), publickey-credentials-get=(self), publickey-credentials-create=(self)"
+          "value": "camera=(self), microphone=(), geolocation=(), publickey-credentials-get=(self), publickey-credentials-create=(self)"
         }
       ]
     }

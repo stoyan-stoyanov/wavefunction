@@ -8,7 +8,13 @@ Remote Control pairs one browser profile with a running Wavefunction desktop. Th
 2. Scan the QR code with your phone. You can change the suggested name, icon and color without changing the code. Each invitation is private and expires after two minutes.
 3. On your phone, choose **Remember this device** to create a passkey for later access, or **Connect once** for a single session without a passkey.
 4. Compare the six digits on both screens. Click **Codes match** on the desktop only if they match. New devices can control eligible chats by default. Existing view-only devices keep their permissions.
-5. Open a chat from **Projects**. Tap **Message Wavefunction** at the bottom to write a message. You can follow task progress and see when Wavefunction needs an answer.
+5. Open a chat from **Projects**. Tap the pencil in the bottom right to write a message. At 600 CSS pixels and wider, the project sidebar stays open beside the chat. You can follow task progress and see when Wavefunction needs an answer.
+
+## Install on your device
+
+Tap **Install Wavefunction** at the bottom of **Projects**. Use the browser’s install prompt when offered. On iPhone and iPad, open **Share → Add to Home Screen** in Safari, keep **Open as Web App** on and tap **Add**. Dismiss the banner with **×** to hide it for this session.
+
+Launch Wavefunction from its icon. If the app has separate storage from the browser, choose **Add a device** on your computer, then **Scan QR code** in the app. Camera frames are decoded on the device. Choose **Remember this device** for later access and confirm the digits. One-time sessions stay with the original tab. The installed app needs an internet connection and a running desktop. The service worker provides an offline retry page and does not cache chats or pairing data.
 
 ## Reconnect and manage devices
 
@@ -16,7 +22,7 @@ Remote Control pairs one browser profile with a running Wavefunction desktop. Th
 - For a remembered device, use **Lock** when finished. Return to the [test client](https://wavefunction-remote.vercel.app) in the same browser profile and unlock with your passkey.
 - Click **Add a device** again for a separate QR code. Use the **•••** menu beside a paired device to rename it, change its appearance, restrict access with **Manage permissions → View only** or remove it.
 - Turning **Remote Control** off disconnects everyone and cancels any pending invitation. Turn it back on to let remembered devices reconnect without scanning. The switch setting survives a desktop restart.
-- **Remove device** or **Revoke** on the desktop stops future access. It cannot erase information already seen or stop tasks already started. **Forget this desktop** removes the local browser pairing only.
+- **Settings → Remote Control → ••• → Remove device** on the desktop stops future access. It cannot erase information already seen or stop tasks already started. **Forget this desktop** removes the local browser pairing only.
 
 Full Access chats, helpers, archived chats and chats without an available granted folder allow viewing messages only. File changes in eligible chats cover the entire checkout. Projects and chats are listed on connection and when you refresh the project list.
 
@@ -36,7 +42,7 @@ The remote view shows up to 16 recent messages from the latest six turns, plus a
 
 ## Deploy a separate instance
 
-Use a dedicated HTTPS origin. For the Vercel project, set the root directory to `remote`, enable inclusion of files outside the root so the build can use the shared `frontend` components, use the included `vercel.json` and set `WAVEFUNCTION_REMOTE_RELAY` to the full `wss://…/v1` endpoint. The build downloads a checksum-pinned Go toolchain on Vercel. Build locally with Go 1.27.5 and Node 22 or newer using `npm --prefix frontend ci` followed by `sh remote/build.sh` with the relay variable set. Serve the generated `remote/dist` over HTTPS with WebAssembly MIME support and the provided security headers.
+Use a dedicated HTTPS origin. For the Vercel project, set the root directory to `remote`, enable inclusion of files outside the root so the build can use the shared `frontend` components and `src-tauri/icons` assets, use the included `vercel.json` and set `WAVEFUNCTION_REMOTE_RELAY` to the full `wss://…/v1` endpoint. The build downloads a checksum-pinned Go toolchain on Vercel. Build locally with Go 1.27.5 and Node 22 or newer using `npm --prefix frontend ci` followed by `sh remote/build.sh` with the relay variable set. Serve the generated `remote/dist` over HTTPS with WebAssembly MIME support and the provided security headers.
 
 On Render create one Node web service rooted at `relay`. Use `npm ci --omit=dev` and `npm start`, with health check `/health`. Set `REMOTE_ORIGIN` to the exact HTTPS client origin without a trailing slash. Use a single instance because routing is in memory. No disk or database is needed. A restart drops connections and the desktop retries with backoff.
 
@@ -44,7 +50,7 @@ Set the desktop engine's `WAVEFUNCTION_REMOTE_ORIGIN` and `WAVEFUNCTION_REMOTE_R
 
 ## Verify
 
-Run from the repository root after `npm run setup`. The relay test stays on loopback. The last command explicitly exercises the configured hosted services with a temporary authenticated fixture and a virtual passkey in installed Chrome. It checks both connection choices, project visibility, a frozen one-time tab, a lost message acknowledgement, passkey reconnection, an answer and a file edit against disk and the Git diff, then revokes the open connection. It never opens the installed desktop's data folder.
+Run from the repository root after `npm run setup`. The relay test stays on loopback. The last command explicitly exercises the configured hosted services with a temporary authenticated fixture and a virtual passkey in installed Chrome. It checks both connection choices, project visibility, a responsive sidebar, standalone pairing with a synthetic camera frame, a frozen one-time tab, a lost message acknowledgement, passkey reconnection, an answer and a file edit against disk and the Git diff, then revokes the open connection. It never opens the installed desktop's data folder.
 
 ```sh
 npm --prefix relay ci

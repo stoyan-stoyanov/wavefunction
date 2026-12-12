@@ -23,7 +23,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import type { Schemas } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 type Profile = Schemas["DeviceProfile"];
 type Device = Schemas["RemoteDevice"];
@@ -39,15 +38,15 @@ const colors = {
   gray: "#858993",
 };
 
-export function DeviceIcon({ device, small }: { device: Profile; small?: boolean }) {
+function DeviceIcon({ device }: { device: Profile }) {
   const Icon = icons[device.icon];
   const color = colors[device.color];
   return (
     <span
-      className={cn("flex shrink-0 items-center justify-center rounded-xl", small ? "size-6" : "size-10")}
+      className="flex size-10 shrink-0 items-center justify-center rounded-xl"
       style={{ color, backgroundColor: color + "20" }}
     >
-      <Icon className={small ? "size-4" : "size-5"} />
+      <Icon className="size-5" />
     </span>
   );
 }

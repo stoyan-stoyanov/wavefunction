@@ -2,9 +2,6 @@ body {
   background: var(--background);
   color: var(--foreground);
 }
-body:has(.coding-sidebar) {
-  background: var(--sidebar);
-}
 main {
   height: 100dvh;
   padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
@@ -140,4 +137,12 @@ main {
   .connecting::before {
     animation: none;
   }
+}
+
+.gate video {
+  width: 100%;
+  max-height: 48dvh;
+  object-fit: contain;
+  border-radius: var(--radius-xl);
+  background: black;
 }

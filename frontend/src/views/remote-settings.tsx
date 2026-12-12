@@ -4,13 +4,14 @@ import { toast } from "sonner";
 import { NativeSection, NativeView, ViewHeading } from "@/components/native-view";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { DeviceFields, DeviceIcon, DeviceRow } from "./remote-device";
+import { DeviceFields, DeviceRow } from "./remote-device";
 import { request } from "@/lib/transport";
 import type { Schemas } from "@/lib/types";
 
 type State = Schemas["RemoteState"];
-const changed = "wavefunction:remote-changed";
+
 function useRemote() {
+  const [revision, setRevision] = useState(0);
   const [state, setState] = useState<State>();
   const [invitation, setInvitation] = useState<Schemas["RemoteInvitation"]>();
   const [unavailable, setUnavailable] = useState(false);
@@ -37,52 +38,20 @@ function useRemote() {
         });
     }
     refresh();
-    window.addEventListener(changed, refresh);
     return () => {
       disposed = true;
       window.clearTimeout(timer);
-      window.removeEventListener(changed, refresh);
     };
-  }, []);
+  }, [revision]);
   function showInvitation(next: Schemas["RemoteInvitation"]) {
     setInvitation(next);
     setState((prev) => prev && { ...prev, pending: next.id, ready: false });
   }
-  return { state, unavailable, invitation, showInvitation };
+  return { state, unavailable, invitation, showInvitation, refresh: () => setRevision((n) => n + 1) };
 }
 
 async function remove(id: string) {
   await request("/api/remote/" + id, { method: "DELETE" });
-}
-
-export function RemoteIndicator() {
-  const { state } = useRemote();
-  const connected = state?.devices.filter((d) => d.status === "connected");
-  if (!connected?.length) return null;
-  return (
-    <aside
-      aria-label="Connected remote devices"
-      className="fixed top-10 right-4 z-50 rounded-xl border bg-background p-2 text-xs shadow-md"
-    >
-      {connected.map((device) => (
-        <div key={device.id} className="flex items-center gap-2">
-          <DeviceIcon device={device} small />
-          <span className="max-w-48 truncate">Remote · {device.name}</span>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() =>
-              void remove(device.id)
-                .then(() => window.dispatchEvent(new Event(changed)))
-                .catch(() => toast.error("Could not revoke device"))
-            }
-          >
-            Revoke
-          </Button>
-        </div>
-      ))}
-    </aside>
-  );
 }
 
 type Profile = Schemas["DeviceProfile"];
@@ -190,14 +159,14 @@ function Pairing({
 }
 
 export function RemoteSettings() {
-  const { state, unavailable, invitation, showInvitation } = useRemote();
+  const { state, unavailable, invitation, showInvitation, refresh } = useRemote();
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   async function change(action: () => Promise<unknown>) {
     setBusy(true);
     try {
       await action();
-      window.dispatchEvent(new Event(changed));
+      refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Remote Control could not be updated.");
     } finally {

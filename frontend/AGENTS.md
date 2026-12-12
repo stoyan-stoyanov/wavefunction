@@ -4,6 +4,8 @@ React, TypeScript (strict, no `any`), Vite, zustand and Tailwind. Read the root 
 
 The phone client (`src/remote`) shares `coding/chat-parts.tsx` with desktop. Keep pairing keys out of React and keep the chat mounted when the transport reconnects.
 
+Home Screen apps can have separate storage from Safari. Test pairing inside the installed app with the synthetic camera in `scripts/verify-remote.py`.
+
 ## Where things are (`src/`)
 
 | Area                                                              | Files                                                                                                                                                          |

@@ -1,10 +1,12 @@
-import { workspace } from "./workspace.js";
+import { inApp, scan, workspace } from "./workspace.js";
 
 const invitation = location.hash;
 history.replaceState(null, "", "/");
-const pair = /^#pair=([a-f0-9]{64})\.([a-f0-9]{64})\.([a-f0-9]{64})$/.exec(
-  invitation,
-);
+const invitationFormat =
+  /^#pair=([a-f0-9]{64})\.([a-f0-9]{64})\.([a-f0-9]{64})$/;
+let pair = invitationFormat.exec(invitation);
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
 const main = document.querySelector("main");
 const theme = matchMedia("(prefers-color-scheme: dark)");
 const setTheme = () =>
@@ -508,6 +510,53 @@ function joinRelay(status) {
   join();
 }
 
+function offerScan(
+  note = "On your computer, choose Remote Control → Add a device.",
+) {
+  gate(
+    "Pair a device",
+    note,
+    button("Scan QR code", scanInvitation, "primary"),
+  );
+}
+
+async function scanInvitation() {
+  const controller = new AbortController();
+  const video = node("video");
+  video.playsInline = true;
+  video.muted = true;
+  function cancel() {
+    controller.abort();
+    if (active) offerScan();
+  }
+  gate(
+    "Scan QR code",
+    "Point the camera at your computer’s code.",
+    video,
+    button("Cancel", cancel),
+  );
+  document.addEventListener("visibilitychange", cancel, { once: true });
+  try {
+    const text = await scan(video, controller.signal);
+    if (!active || controller.signal.aborted) return;
+    const prefix = location.origin + "/";
+    // Never navigate to scanned URLs. Accept only this desktop invitation format.
+    pair =
+      text?.startsWith(prefix) &&
+      invitationFormat.exec(text.slice(prefix.length));
+    if (!pair) return offerScan("Use a Wavefunction code from this desktop.");
+  } catch {
+    if (active && !controller.signal.aborted)
+      offerScan("Allow camera access on this device and try again.");
+    return;
+  } finally {
+    document.removeEventListener("visibilitychange", cancel);
+  }
+  boot().catch(() =>
+    finish("Couldn’t connect", "Scan a new code to try again."),
+  );
+}
+
 async function boot() {
   if (invitation && !pair)
     return finish("Invalid invitation", "Scan a new QR code on the desktop.");
@@ -522,6 +571,7 @@ async function boot() {
     device = stored;
     return connect();
   }
+  if (inApp()) return offerScan();
   const steps = node("ol");
   for (const text of [
     "Open Settings → Remote Control.",

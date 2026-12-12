@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { ProjectIcon } from "../coding/project-appearance";
 import { Chat } from "./chat";
+import { InstallBanner } from "./install";
 import "../index.css";
 import "../coding/coding.css";
 import "../coding/sidebar.css";
@@ -44,10 +45,12 @@ export type Session = {
 
 function ProjectGroup({
   project,
+  current,
   query,
   select,
 }: {
   project: Project;
+  current?: string;
   query: string;
   select: (item: Thread) => void;
 }) {
@@ -75,8 +78,13 @@ function ProjectGroup({
     }
     append("");
     return ordered.map((item) => (
-      <div key={item.id} className="coding-thread-row">
-        <button className="thread-select" onClick={() => select(item)} aria-label={item.title}>
+      <div key={item.id} className={current === item.id ? "coding-thread-row selected" : "coding-thread-row"}>
+        <button
+          aria-current={current === item.id ? "page" : undefined}
+          className="thread-select"
+          onClick={() => select(item)}
+          aria-label={item.title}
+        >
           {item.helper && <CornerDownRight className="thread-branch" />}
           <span className="thread-title">{item.title}</span>
           <span className="thread-status">
@@ -123,12 +131,14 @@ function ProjectGroup({
 }
 
 function Projects({
+  current,
   request,
   select,
   revision,
   once,
   exit,
 }: {
+  current?: string;
   request: Request;
   select: (thread: Thread, control: boolean) => void;
 } & Pick<Session, "revision" | "once" | "exit">) {
@@ -176,7 +186,7 @@ function Projects({
         <div className="sidebar-section sidebar-projects-heading">
           <h1>Projects</h1>
           <button
-            aria-label="Refresh"
+            aria-label="Refresh projects"
             disabled={syncing}
             className="icon-button"
             onClick={() => {
@@ -205,6 +215,7 @@ function Projects({
         {shown?.map((project) => (
           <ProjectGroup
             key={project.id}
+            current={current}
             project={project}
             query={query}
             select={(item) => select(item, allowed)}
@@ -220,6 +231,7 @@ function Projects({
         )}
       </div>
       <div className="sidebar-bottom">
+        <InstallBanner />
         <button onClick={exit}>
           {once ? <LogOut /> : <Lock />}
           {once ? "Disconnect" : "Lock"}
@@ -232,22 +244,24 @@ function Projects({
 export function Workspace({ rpc, once, exit, paused, revision }: Session) {
   const [selected, setSelected] = useState<{ thread: Thread; control: boolean }>();
   const [error, setError] = useState("");
-  const pending = useRef(false);
+  // Sidebar and chat can refresh together. The encrypted channel accepts one
+  // outstanding request at a time, so send them in order, once each.
+  const pending = useRef(Promise.resolve());
+  const [listRefresh, setListRefresh] = useState(0);
   const [drafts] = useState(() => new Map<string, string>());
   const request = useCallback(
     async <T,>(message: Record<string, unknown>) => {
-      if (pending.current) return;
-      pending.current = true;
-      try {
-        const result = await rpc(message);
-        if (result?.error) {
-          setError(result.error);
-          return;
-        }
-        return result as T;
-      } finally {
-        pending.current = false;
+      const reply = pending.current.then(() => rpc(message));
+      pending.current = reply.then(
+        () => undefined,
+        () => undefined,
+      );
+      const result = await reply;
+      if (result?.error) {
+        setError(result.error);
+        return;
       }
+      return result as T;
     },
     [rpc],
   );
@@ -262,24 +276,11 @@ export function Workspace({ rpc, once, exit, paused, revision }: Session) {
             </button>
           </div>
         )}
-        {selected ? (
-          <Chat
-            key={selected.thread.id}
-            {...selected}
-            request={request}
-            revision={revision}
-            drafts={drafts}
-            back={() => {
-              setSelected(undefined);
-              setError("");
-            }}
-            exit={exit}
-            once={once}
-          />
-        ) : (
+        <div className="remote-panes">
           <Projects
+            current={selected?.thread.id}
             request={request}
-            revision={revision}
+            revision={revision + listRefresh}
             once={once}
             exit={exit}
             select={(thread, control) => {
@@ -287,7 +288,30 @@ export function Workspace({ rpc, once, exit, paused, revision }: Session) {
               setError("");
             }}
           />
-        )}
+          {selected ? (
+            <div className="remote-detail">
+              <Chat
+                key={selected.thread.id}
+                {...selected}
+                request={request}
+                revision={revision}
+                drafts={drafts}
+                back={() => {
+                  setSelected(undefined);
+                  setListRefresh((n) => n + 1);
+                  setError("");
+                }}
+                exit={exit}
+                once={once}
+              />
+            </div>
+          ) : (
+            <div className="remote-empty">
+              <img src="/mark.svg" alt="" width="52" height="52" />
+              Select a chat
+            </div>
+          )}
+        </div>
       </div>
       {paused && (
         <div className="reconnect">

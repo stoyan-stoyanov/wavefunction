@@ -54,7 +54,29 @@ def click(page, name):
     page.get_by_role("button", name=name, exact=True).first.click()
 
 
-def scan(desktop, phone, *, customize):
+def scan_in_app(page, origin, png):
+    # Supply the synthetic QR as a camera frame. Never request a real camera.
+    page.add_init_script("Object.defineProperty(navigator, 'standalone', { value: true })")
+    page.goto(origin)
+    page.evaluate(
+        """async encoded => {
+        const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+        const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        navigator.mediaDevices.getUserMedia = async () => {
+          window.camera = canvas.captureStream(5);
+          canvas.getContext("2d").drawImage(image, 0, 0);
+          return window.camera;
+        };
+    }""",
+        png,
+    )
+    click(page, "Scan QR code")
+
+
+def scan(desktop, phone, *, customize, installed=False):
     click(desktop, "Add a device")
     qr = desktop.get_by_alt_text("Pairing QR code")
     qr.wait_for(timeout=5000)
@@ -67,8 +89,14 @@ def scan(desktop, phone, *, customize):
         click(desktop, "purple")
     assert qr.get_attribute("src") == src
     image = Image.open(io.BytesIO(base64.b64decode(src.split(",")[1])))
-    phone.goto(zxingcpp.read_barcode(image).text)
+    invitation = zxingcpp.read_barcode(image).text
+    if installed:
+        scan_in_app(phone, invitation.split("#")[0], src.split(",")[1])
+    else:
+        phone.goto(invitation)
     phone.get_by_role("button", name="Connect once").wait_for(timeout=95000)
+    if installed:
+        assert phone.evaluate("window.camera.getVideoTracks()[0].readyState") == "ended"
     assert "#" not in phone.url
 
 
@@ -91,7 +119,7 @@ def manage(desktop, device, item):
 
 
 def check_guest(browser, desktop, records):
-    guest = browser.new_page(viewport={"width": 390, "height": 844})
+    guest = browser.new_page(viewport={"width": 390, "height": 844}, user_agent="Mozilla/5.0 (iPhone) Safari")
     guest.add_init_script("""
         window.WebSocket = class extends WebSocket {
           constructor(...args) {
@@ -103,9 +131,23 @@ def check_guest(browser, desktop, records):
     scan(desktop, guest, customize=False)
     click(guest, "Connect once")
     confirm(desktop, guest)
+    sidebar = guest.get_by_role("complementary", name="Projects sidebar")
+    assert not sidebar.is_visible()
+    guest.set_viewport_size({"width": 720, "height": 900})
+    sidebar.wait_for()
+    click(guest, "Install Wavefunction")
+    guest.get_by_text("Add to Home Screen", exact=True).wait_for()
+    click(guest, "Close instructions")
+    click(guest, "Dismiss install banner")
+    click(guest, "Second project chat")
+    guest.get_by_role("heading", name="Second project chat").wait_for()
+    click(guest, "Welcome to Wavefunction")
+    guest.get_by_role("heading", name="Welcome to Wavefunction").wait_for()
     click(guest, "Message Wavefunction")
     draft = guest.get_by_role("textbox", name="Message")
     draft.fill("A draft survives a background interruption")
+    guest.set_viewport_size({"width": 390, "height": 844})
+    assert not sidebar.is_visible()
     # Freeze the page like a background mobile tab and lose its WebSocket.
     cdp_guest = guest.context.new_cdp_session(guest)
     guest.context.set_offline(True)
@@ -211,10 +253,14 @@ def check(browser, ui, token, folder):
     desktop.get_by_text("Work laptop", exact=True).wait_for()
     click(desktop, "Cancel pairing")
     qr.wait_for(state="hidden")
-    scan(desktop, guest, customize=False)
+    guest.set_viewport_size({"width": 768, "height": 1024})
+    scan(desktop, guest, customize=False, installed=True)
     click(guest, "Connect once")
     confirm(desktop, guest)
     guest.get_by_role("button", name="Message Wavefunction").wait_for()
+    guest.get_by_role("complementary", name="Projects sidebar").wait_for()
+    assert not guest.get_by_role("button", name="Install Wavefunction").count()
+    print("Paired in standalone mode and verified the tablet sidebar.", flush=True)
     manage(desktop, "My phone", "Rename")
     desktop.get_by_role("textbox", name="Device name").fill("Guest")
     click(desktop, "Save")

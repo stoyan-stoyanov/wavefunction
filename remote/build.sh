@@ -15,6 +15,11 @@ cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/
 cp "$(go env GOROOT)/LICENSE" dist/go-license.txt
 GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o dist/channel.wasm channel/main.go
 cp public/* dist/
+cp ../src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher.png dist/icon-192.png
+cp ../src-tauri/icons/icon.png dist/icon-512.png
+cp ../src-tauri/icons/ios/AppIcon-512@2x.png dist/icon-maskable.png
+cp ../src-tauri/icons/ios/AppIcon-60x60@3x.png dist/apple-touch-icon.png
+cp ../frontend/node_modules/jsqr/LICENSE dist/jsqr-license.txt
 node --input-type=module <<'JS'
 import {readFileSync, writeFileSync} from "node:fs";
 const url = new URL(process.env.WAVEFUNCTION_REMOTE_RELAY);

@@ -247,16 +247,24 @@ function Composer({
       ) : (
         <div className="closed-composer">
           {available ? (
-            <button className="open-composer" aria-label="Message Wavefunction" onClick={() => setOpen(true)}>
-              <SquarePen size={17} />
-              <span className="truncate">
-                {draft || (data.run ? "Steer the current task…" : "Message Wavefunction")}
-              </span>
-            </button>
+            <>
+              {stop}
+              <button
+                className="open-composer"
+                aria-label="Message Wavefunction"
+                title="Message Wavefunction"
+                onClick={() => setOpen(true)}
+              >
+                <SquarePen size={21} />
+                {draft && <span className="draft-dot" aria-label="Draft" />}
+              </button>
+            </>
           ) : (
-            <span>{data.questions.length ? "Waiting for your answer" : "Task running on desktop"}</span>
+            <>
+              <span>{data.questions.length ? "Waiting for your answer" : "Task running on desktop"}</span>
+              {stop}
+            </>
           )}
-          {stop}
         </div>
       )}
     </div>
@@ -334,7 +342,12 @@ function ChatNavigation({
 }) {
   return (
     <nav>
-      <button className="icon-button" aria-label="Back to projects" disabled={busy} onClick={back}>
+      <button
+        className="icon-button narrow-only"
+        aria-label="Back to projects"
+        disabled={busy}
+        onClick={back}
+      >
         <ArrowLeft size={19} />
       </button>
       <h2 className="truncate">{thread.title}</h2>
@@ -346,7 +359,7 @@ function ChatNavigation({
       <button className="icon-button" disabled={busy} aria-label="Refresh" onClick={refresh}>
         <RefreshCw size={16} />
       </button>
-      <button className="icon-button" aria-label={once ? "Disconnect" : "Lock"} onClick={exit}>
+      <button className="icon-button narrow-only" aria-label={once ? "Disconnect" : "Lock"} onClick={exit}>
         {once ? <LogOut size={17} /> : <Lock size={17} />}
       </button>
     </nav>
