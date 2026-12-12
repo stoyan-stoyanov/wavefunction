@@ -1,4 +1,4 @@
-"""Opt-in hosted verification. Use a disposable desktop, Chrome profile and virtual passkey."""
+"""Verify a disposable desktop and virtual passkey. Pass --local to keep both endpoints on loopback."""
 
 import base64
 import io
@@ -8,6 +8,7 @@ import re
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import ExitStack
@@ -317,6 +318,7 @@ def check(browser, ui, token, folder):
     assert phone.get_by_role("button", name="Message Wavefunction").is_visible()
     power.click()
     add.wait_for(state="hidden")
+    desktop.get_by_text("Work laptop", exact=True).wait_for()
     guest.get_by_text("Disconnected", exact=True).wait_for(timeout=6000)
     phone.get_by_text("Disconnected", exact=True).wait_for(timeout=6000)
     saved = json.loads(records.read_text())
@@ -355,11 +357,29 @@ def check(browser, ui, token, folder):
     phone.get_by_text("Added a greeting test", exact=False).wait_for()
     assert "{name[1:]}" in (folder / "app.py").read_text()
     check_chat_scroll(phone)
+    (folder / ".env.local").write_text("private synthetic marker")
     click(phone, "Changes")
     click(phone, "app.py")
+    assert ".env.local" not in phone.locator("body").inner_text()
     phone.locator("pre:visible").filter(has_text="{name[1:]}").wait_for()
     print("Answered a task question, edited the synthetic file and saw its Git diff.", flush=True)
+    # Simulate an unavailable pairing store while the remembered session is live.
+    with tempfile.TemporaryDirectory(dir=records.parent) as blocked:
+        # Replace the file with a directory so atomic rename must fail, including as root.
+        saved_records = records.with_suffix(".saved")
+        records.rename(saved_records)
+        Path(blocked).rename(records)
+        try:
+            power.click()
+            desktop.get_by_text("Access stopped", exact=False).wait_for()
+            add.wait_for(state="hidden")
+            phone.get_by_text("Disconnected", exact=True).wait_for(timeout=6000)
+        finally:
+            records.rename(blocked)
+            saved_records.rename(records)
     manage(desktop, "Work laptop", "Remove device")
+    desktop.get_by_text("Work laptop", exact=True).wait_for(state="hidden")
+    assert not json.loads(records.read_text())["devices"]
     phone.get_by_text("Disconnected", exact=True).wait_for(timeout=6000)
     assert "{name[1:]}" not in phone.locator("body").inner_text()
     print("Revoked the open connection and cleared the browser.")
@@ -375,6 +395,25 @@ def main():
             WAVEFUNCTION_DESKTOP_TOKEN=token,
             WAVEFUNCTION_DATA_DIR=tmp,
         )
+        if "--local" in sys.argv:
+            web_port, relay_port = port(), port()
+            origin = f"http://localhost:{web_port}"
+            env.update(
+                WAVEFUNCTION_REMOTE_ORIGIN=origin, WAVEFUNCTION_REMOTE_RELAY=f"ws://localhost:{relay_port}/v1"
+            )
+            start(
+                stack,
+                ["node", "relay/server.mjs"],
+                dict(env, REMOTE_ORIGIN=origin, HOST="127.0.0.1", PORT=relay_port),
+                f"http://127.0.0.1:{relay_port}/health",
+            )
+            subprocess.run(["sh", "remote/build.sh"], env=env, check=True)
+            start(
+                stack,
+                [sys.executable, "-m", "http.server", web_port, "-b", "127.0.0.1", "-d", "remote/dist"],
+                env,
+                origin,
+            )
         api = "http://127.0.0.1:" + api_port
         start(
             stack,

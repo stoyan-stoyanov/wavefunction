@@ -1,11 +1,11 @@
-# Remote Control (experimental)
+# Remote Control (beta)
 
-Remote Control pairs one browser profile with a running Wavefunction desktop. The computer must stay awake and online. No Wavefunction account or hosted database is required. This preview requires a desktop built from this branch. Use a disposable project while evaluating it.
+Remote Control pairs one browser profile with a running Wavefunction desktop. The computer must stay awake and online. No Wavefunction account or hosted database is required. Remote Control is off by default in Wavefunction 0.8.0.
 
 ## Pair a device
 
-1. Turn on **Settings → Remote Control** and click **Add a device**. Each new pairing shares **all projects and chats**, including future and archived chats. Devices paired with an earlier preview retain their original selections until you remove them and pair again.
-2. On your phone, open [Wavefunction Remote](https://wavefunction-remote.vercel.app) and tap **Scan QR code** or scan with the phone’s camera. You can change the suggested name, icon and color without changing the code. Each invitation is private and expires after two minutes.
+1. Turn on **Settings → Remote Control** and click **Add a device**. Each new pairing shares **all projects and chats**, including future and archived chats. Preview pairings do not transfer to the production site. Scan a new code there.
+2. On your phone, open [Wavefunction Remote](https://remote.wavefunction.si) and tap **Scan QR code** or scan with the phone’s camera. You can change the suggested name, icon and color without changing the code. Each invitation is private and expires after two minutes.
 3. On your phone, choose **Remember this device** to create a passkey for later access, or **Connect once** for a single session without a passkey.
 4. Compare the six digits on both screens. Click **Codes match** on the desktop only if they match. New devices can control eligible chats by default. Existing view-only devices keep their permissions.
 5. Open a chat from **Projects**. Tap the pencil in the bottom right to write a message. Close the input with **×** to keep your draft. Scroll up to reveal the chat controls and down to hide them. At 600 CSS pixels and wider, the project sidebar stays open beside the chat.
@@ -21,16 +21,16 @@ Launch Wavefunction from its icon. If the app has separate storage from the brow
 ## Reconnect and manage devices
 
 - Switching apps during **Connect once** keeps your chat and draft in the same tab. It reconnects after a brief interruption and refreshes the chat without resending your last action. Check the chat before retrying an interrupted message. **Disconnect**, reloading, closing the tab or the phone discarding it requires another scan.
-- For a remembered device, **Settings → Disconnect** locks the connection and keeps the pairing. Return to the [test client](https://wavefunction-remote.vercel.app) in the same browser profile and unlock with your passkey.
+- For a remembered device, **Settings → Disconnect** locks the connection and keeps the pairing. Return to the [web app](https://remote.wavefunction.si) in the same browser profile and unlock with your passkey.
 - Click **Add a device** again for a separate QR code. Use the **•••** menu beside a paired device to rename it, change its appearance, restrict access with **Manage permissions → View only** or remove it.
-- Turning **Remote Control** off disconnects everyone and cancels any pending invitation. Turn it back on to let remembered devices reconnect without scanning. The switch setting survives a desktop restart.
+- Turning **Remote Control** off disconnects everyone and cancels any pending invitation. Turn it back on to let remembered devices reconnect without scanning. You can remove saved devices while access is off. If the desktop reports a save failure, live access stops but the old setting may return on restart. Fix the storage issue and save the change before restarting.
 - **Settings → Remote Control → ••• → Remove device** on the desktop stops future access. It cannot erase information already seen or stop tasks already started. **Forget this desktop** removes the local browser pairing only.
 
 Full Access chats, helpers, archived chats and chats without an available granted folder allow viewing messages only. File changes in eligible chats cover the entire checkout. Projects and chats are listed on connection and when you refresh the project list.
 
 Control permits sending messages, stopping the current task and steering or answering questions on tasks started remotely. The desktop runs them with the chat's model and existing history. Normal model-provider usage and costs apply. Remote tasks have a restricted set of file tools. Code mode allows edits within the folder's existing permissions. Plan mode permits inspection. Commands, external connectors, computer control, helper creation and permission approvals stay on the desktop. Review edits before executing code.
 
-The remote view shows up to 16 recent messages from the latest six turns, plus an active task when needed, and up to 100 changed paths. If a chat changes folder, project or mode, refresh it before sending a new request. Each desktop supports up to eight paired devices, each with one active session. After five minutes without interaction or 30 minutes total, connect again. The [free Render service](https://render.com/docs/free#spinning-down-on-idle) can take time to wake up.
+The remote view shows up to 16 recent messages from the latest six turns, plus an active task when needed, and up to 100 changed paths. If a chat changes folder, project or mode, refresh it before sending a new request. Each desktop supports up to eight paired devices, each with one active session. After five minutes without interaction or 30 minutes total, connect again. If the desktop or relay restarts, connections drop. A remembered device can reconnect with its passkey.
 
 ## Trust and protocol
 
@@ -42,21 +42,28 @@ The remote view shows up to 16 recent messages from the latest six turns, plus a
 - Trust in the code served by the web host is essential. A malicious web deployment, extension or compromised endpoint could read displayed data and act with the unlocked browser's permissions. End-to-end encryption protects the relay path. It cannot prevent misuse of authorized access. Keep the client free of third-party scripts and restrict who can deploy.
 - [Allowed actions](../backend/src/wavefunction/remote_actions.py) recheck the captured scope and task identity on the desktop. A session has ordered requests and no automatic resubmission of mutations. If the connection drops, the browser cannot know whether the last request completed.
 
+## Production and preview
+
+The desktop defaults to `https://remote.wavefunction.si` and `wss://relay.wavefunction.si/v1`. The production Vercel project builds from `main` when the [client or its shared dependencies](../remote/ignore-build.sh) change. [Render](../render.yaml) runs one relay instance and deploys changes under `relay/` after checks pass. The free preview relay is separate and can take time to wake up.
+
+After a deployment check the relay’s `/health` endpoint and run the hosted test below. If pairing fails, pause the desktop release. Restore the last compatible client and relay deployments together, then verify pairing, reconnect and revocation again. Keep both hostnames stable so remembered devices can reconnect.
+
 ## Deploy a separate instance
 
 Use a dedicated HTTPS origin. For the Vercel project, set the root directory to `remote`, enable inclusion of files outside the root so the build can use the shared `frontend` components and `src-tauri/icons` assets, use the included `vercel.json` and set `WAVEFUNCTION_REMOTE_RELAY` to the full `wss://…/v1` endpoint. The build downloads a checksum-pinned Go toolchain on Vercel. Build locally with Go 1.27.5 and Node 22 or newer using `npm --prefix frontend ci` followed by `sh remote/build.sh` with the relay variable set. Serve the generated `remote/dist` over HTTPS with WebAssembly MIME support and the provided security headers.
 
 On Render create one Node web service rooted at `relay`. Use `npm ci --omit=dev` and `npm start`, with health check `/health`. Set `REMOTE_ORIGIN` to the exact HTTPS client origin without a trailing slash. Use a single instance because routing is in memory. No disk or database is needed. A restart drops connections and the desktop retries with backoff.
 
-Set the desktop engine's `WAVEFUNCTION_REMOTE_ORIGIN` and `WAVEFUNCTION_REMOTE_RELAY` to the matching URLs before starting it. A different origin or relay requires fresh pairings. The defaults point at the test services. No remote connection is opened until you pair or already have saved devices.
+Set the desktop engine's `WAVEFUNCTION_REMOTE_ORIGIN` and `WAVEFUNCTION_REMOTE_RELAY` to the matching URLs before starting it. A different origin or relay requires fresh pairings. No remote connection is opened until you pair or already have saved devices.
 
 ## Verify
 
-Run from the repository root after `npm run setup`. The relay test stays on loopback. The last command explicitly exercises the configured hosted services with a temporary authenticated fixture and a virtual passkey in installed Chrome. It checks both connection choices, project visibility, a responsive sidebar, standalone pairing with a synthetic camera frame, a frozen one-time tab, a lost message acknowledgement, passkey reconnection, an answer and a file edit against disk and the Git diff, then revokes the open connection. It never opens the installed desktop's data folder.
+Run from the repository root after `npm run setup`. The relay test and the command with `--local` run on loopback. The local test writes a development build to `remote/dist`, so rebuild before deploying it. The last command explicitly exercises the configured hosted services with a temporary authenticated fixture and a virtual passkey in installed Chrome. It checks both connection choices, project visibility, a responsive sidebar, standalone pairing with a synthetic camera frame, a frozen one-time tab, a lost message acknowledgement, passkey reconnection, an answer and a file edit against disk and the Git diff, then revokes the open connection. It never opens the installed desktop's data folder.
 
 ```sh
 npm --prefix relay ci
 npm --prefix relay test
 npm run check
+uv run --no-sync --project backend --with playwright --with zxing-cpp python scripts/verify-remote.py --local
 uv run --no-sync --project backend --with playwright --with zxing-cpp python scripts/verify-remote.py
 ```

@@ -120,7 +120,9 @@ When only some runs reported a figure, it says how many ("Reported for 12 of 15 
 
 ## Secure and private
 
-Zero telemetry: Wavefunction sends no usage data, analytics or crash reports. What leaves your computer goes only to the models, connectors and websites you use, and to GitHub to check for updates.
+Wavefunction sends no usage analytics or crash reports. It contacts the models, connectors and websites you use and checks GitHub for updates.
+
+[Remote Control](docs/REMOTE_CONTROL.md) (beta) is off by default. Pair a phone or tablet to access all projects and chats while your computer is awake. The relay forwards encrypted traffic and can see connection metadata.
 
 Use local models or require zero data retention. With **Require zero data retention** on in Settings → Models, OpenRouter and Vercel AI Gateway send chats only to providers that keep no prompts or responses. Other providers set it on your account with them.
 

@@ -129,6 +129,21 @@ RUN_COMMAND_ARGS = (
 )
 
 
+def tool_path(cwd: Path | None, path: str) -> str:
+    expanded = Path(path).expanduser()
+    if expanded.is_absolute():
+        return str(expanded)
+    if cwd is None:
+        # Its scratch space is hidden and home would be a guess: nowhere a relative path
+        # could be meant.
+        raise ValueError(
+            f"{path!r} is a relative path, and this agent has no repository folder. "
+            "Use an absolute path, or ask the user for the folder with "
+            "choose_repository_folder when you have that tool."
+        )
+    return str(cwd / expanded)
+
+
 def build_hands(
     scratch: Path,
     grants_now: Callable[[], list[Grant]],
@@ -136,6 +151,7 @@ def build_hands(
     *,
     read_only: bool | str = False,
     working_directory: str | None = None,
+    remote_root: str | None = None,
     reads: dict[str, str] | None = None,
     record_changes: Callable | None = None,
     changed_by: Callable[[str], str | None] | None = None,
@@ -184,6 +200,12 @@ def build_hands(
         )
 
     async def operate(request: dict[str, Any], denied: str) -> dict[str, Any]:
+        if remote_root:
+            from .remote_files import permitted
+
+            if not permitted(Path(remote_root), Path(request["path"])):
+                raise ToolCallRejected("Remote tasks can only access non-private files in this checkout.")
+            request["remote_root"] = remote_root
         if request.get("path"):
             check_access(request["path"], request["op"] in {"write", "edit"})
         runner = sandboxed()
@@ -217,20 +239,6 @@ def build_hands(
         else:
             yield None
 
-    def resolved_path(path: str) -> str:
-        expanded = Path(path).expanduser()
-        if expanded.is_absolute():
-            return str(expanded)
-        if cwd is None:
-            # Its scratch space is hidden and home would be a guess: nowhere a relative path
-            # could be meant.
-            raise ValueError(
-                f"{path!r} is a relative path, and this agent has no repository folder. "
-                "Use an absolute path, or ask the user for the folder with "
-                "choose_repository_folder when you have that tool."
-            )
-        return str(cwd / expanded)
-
     @tool("read_file", response_format="content_and_artifact")
     async def read_file(
         path: str,
@@ -252,7 +260,7 @@ def build_hands(
             raise ValueError(
                 f"start_line must be positive, line_count 1–{READ_LINES}; do not combine start_line with offset"
             )
-        path = resolved_path(path)
+        path = tool_path(cwd, path)
         # Until this read succeeds, the run has not seen the file: a stale version must not let
         # write_file replace, or recreate, what it can no longer read.
         reads.pop(os.path.normpath(path), None)
@@ -289,7 +297,7 @@ def build_hands(
         Paths are absolute or repository-relative.
         """
         refuse("Local file writes are disabled for this read-only run.")
-        path = resolved_path(path)
+        path = tool_path(cwd, path)
         key = os.path.normpath(path)
         result = await operate(
             {"op": "write", "path": path, "content": content, "expected": reads.get(key)}, WRITE_DENIED
@@ -321,7 +329,7 @@ def build_hands(
             edits = [FileEdit(old_text=old_text, new_text=new_text, replace_all=replace_all)]
         if not edits:
             raise ValueError("edits must contain at least one replacement")
-        path = resolved_path(path)
+        path = tool_path(cwd, path)
         result = await operate(
             {"op": "edit", "path": path, "edits": [edit.model_dump() for edit in edits]}, WRITE_DENIED
         )
@@ -343,7 +351,7 @@ def build_hands(
         reason: str = "",
     ) -> tuple[str, dict]:
         refuse("Local commands are disabled for this read-only run.")
-        command_cwd = Path(resolved_path(workdir)) if workdir is not None else cwd
+        command_cwd = Path(tool_path(cwd, workdir)) if workdir is not None else cwd
         if command_cwd is not None:
             check_access(str(existing_folder(command_cwd)), False)
         network = access_now() == "network"
@@ -429,7 +437,7 @@ def build_hands(
                 "rg": str(ripgrep_binary()),
                 "mode": mode,
                 "query": query,
-                "path": resolved_path(path),
+                "path": tool_path(cwd, path),
                 "glob": glob or "",
                 "offset": offset,
                 "limit": limit,

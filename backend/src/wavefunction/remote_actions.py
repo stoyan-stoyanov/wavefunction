@@ -11,6 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .coding_workspace import CODING_PROMPT
+from .remote_files import remote_git
 from .repository import now_iso
 from .spec_common import ModelSpec
 from .spec_v2 import AgentSpecV2, ToolBinding
@@ -51,6 +52,7 @@ def capture(ws, thread_id: str) -> dict:
         "mode": thread["mode"],
         "writable": thread["mode"] == "auto" and any(g.writable for g in grants),
         "project": thread["project_id"],
+        "model": ModelSpec.model_validate(thread["model"]).model_dump(mode="json"),
     }
 
 
@@ -65,9 +67,21 @@ def checked(ws, device: dict, thread_id: str) -> dict:
             return {"conversation": thread["conversation_id"], "mode": thread["mode"], "folder": None}
     # Older pairings remain limited to their original chats and folders.
     scope = device["chats"][thread_id]
-    if capture(ws, thread_id) != scope:
+    current = capture(ws, thread_id)
+    if {k: v for k, v in current.items() if k != "model"} != {k: v for k, v in scope.items() if k != "model"}:
         raise ValueError("Chat changed")
-    return scope
+    return current
+
+
+def can_continue(run: dict, scope: dict) -> bool:
+    spec = run.get("spec") or {}
+    return (
+        run["kind"] == "remote"
+        and bool(scope["folder"])
+        and spec.get("working_directory") == scope["folder"]
+        and spec.get("model") == scope["model"]
+        and run["input"].get("folder_grants") == [{"path": scope["folder"], "writable": scope["writable"]}]
+    )
 
 
 def scope_id(tid: str, scope: dict) -> str:
@@ -173,7 +187,7 @@ def transcript(services, tid: str, scope: dict, previous: str, control: bool) ->
             ),
         )
         if running == row["id"]:
-            remote = row["kind"] == "remote"
+            remote = row["kind"] == "remote" and can_continue(repo.get_run(running), scope)
         for event in events:
             payload = event["payload"]
             kind = event["event_type"]
@@ -241,7 +255,8 @@ async def start_task(services, tid: str, scope: dict, text: str) -> None:
     )
     await services.runtime.start_run(
         ws.agent_id,
-        text,
+        text + "\n\n[Sent via Remote Control. Desktop-only actions still require local authorization.]",
+        display_text=text,
         spec=spec,
         kind="remote",
         conversation_id=scope["conversation"],
@@ -265,23 +280,31 @@ async def dispatch(services, device: dict, request: dict[str, Any]) -> dict:
         return transcript(services, tid, scope, action.revision, device["control"])
     if not scope["folder"]:
         raise ValueError("View only")
-    if device.get("all_chats") and action.scope != scope_id(tid, scope):
+    if (device.get("all_chats") or action.scope) and action.scope != scope_id(tid, scope):
         raise ValueError("Chat changed")
     if action.op in ("changes", "diff"):
-        state = await ws.delivery.execute(tid, action="state")
-        paths = [f["path"] for f in state["files"][:100]]
+        state = await remote_git(ws, scope["folder"], "state")
+        paths = [f["path"] for f in state["files"]]
+        if checked(ws, device, tid) != scope:
+            raise ValueError("Chat changed")
         if action.op == "changes":
             return {"paths": paths, "total": state["total_files"]}
         if action.path not in paths:
             raise ValueError("Unknown path")
+        diff = await remote_git(ws, scope["folder"], "diff", path=action.path)
         if checked(ws, device, tid) != scope:
             raise ValueError("Chat changed")
-        diff = await ws.delivery.execute(tid, action="diff", path=action.path, combined=True)
         return {"diff": excerpt(diff.get("diff") or diff.get("warning") or "No text changes.", 50000)}
     if not device["control"]:
         raise ValueError("View only")
+    if not action.scope:
+        raise ValueError("Chat changed")
     async with ws.checkpoints.locks.setdefault(tid, asyncio.Lock()):
-        await ws.checkpoints.recover(tid)
+        with ws.db() as db:
+            if db.execute(
+                "SELECT 1 FROM coding_recovery WHERE thread_id = ? AND state = 'rewinding'", (tid,)
+            ).fetchone():
+                raise ValueError("Finish recovery on the desktop")
         if not device["control"]:
             raise ValueError("View only")
         if checked(ws, device, tid) != scope:
@@ -297,12 +320,17 @@ async def dispatch(services, device: dict, request: dict[str, Any]) -> dict:
             raise ValueError("Task changed")
         elif action.op == "stop":
             await services.runtime.cancel(running)
-        elif repo.get_run(running)["kind"] != "remote":
+        elif not can_continue(repo.get_run(running), scope):
             raise ValueError("Continue on the desktop")
         elif action.op == "steer" and action.text.strip():
-            await services.runtime.steer(running, action.text.strip())
+            await services.runtime.steer(
+                running,
+                action.text.strip() + "\n\n[Sent via Remote Control.]",
+                display_text=action.text.strip(),
+                coding_context={"source": "remote"},
+            )
         elif action.op == "answer":
-            await services.runtime.answer_questions(running, action.answers, action.sequence)
+            await services.runtime.answer_questions(running, action.answers, action.sequence, source="remote")
         else:
             raise ValueError("Invalid action")
     return {"accepted": True}

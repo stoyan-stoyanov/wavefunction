@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -17,15 +18,19 @@ def _default_data_dir() -> Path:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="WAVEFUNCTION_", env_file=".env", extra="ignore")
+    # A packaged desktop can start in a project directory. Only an explicit
+    # process environment may override the pairing endpoints there.
+    model_config = SettingsConfigDict(
+        env_prefix="WAVEFUNCTION_", env_file=None if getattr(sys, "frozen", False) else ".env", extra="ignore"
+    )
 
     data_dir: Path = Field(default_factory=_default_data_dir)
     development_auth_bypass: bool = True
     desktop_token: str | None = None
     host: str = "127.0.0.1"
     port: int = 8765
-    remote_origin: str = "https://wavefunction-remote.vercel.app"
-    remote_relay: str = "wss://wavefunction-relay.onrender.com/v1"
+    remote_origin: str = "https://remote.wavefunction.si"
+    remote_relay: str = "wss://relay.wavefunction.si/v1"
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://127.0.0.1:5173", "http://localhost:5173", "tauri://localhost"]
     )

@@ -416,6 +416,7 @@ class RuntimeManager:
                     parent_run_id=parent_run_id,
                     local_read_only=local_read_only,
                     folder_grants=folder_grants,
+                    remote=kind == "remote",
                     connectors=self.connectors,
                     skills=self.skills,
                     computer=self.computer,
@@ -1424,6 +1425,7 @@ class RuntimeManager:
                 parent_run_id=run.get("parent_run_id"),
                 local_read_only=run["input"].get("local_read_only", False),
                 folder_grants=run["input"].get("folder_grants"),
+                remote=run["kind"] == "remote",
                 connectors=self.connectors,
                 skills=self.skills,
                 computer=self.computer,
@@ -1553,11 +1555,19 @@ class RuntimeManager:
             return self.repository.get_run(run_id)
 
     async def answer_questions(
-        self, run_id: str, answers: dict[str, str], sequence: int, *, dismiss: bool = False
+        self,
+        run_id: str,
+        answers: dict[str, str],
+        sequence: int,
+        *,
+        dismiss: bool = False,
+        source: str | None = None,
     ):
         """Answer a paused task's open questions, or close them unanswered (`dismiss`)."""
         async with self._run_lock(run_id):
-            return await self._answer_questions(run_id, answers, sequence, "dismissed" if dismiss else None)
+            return await self._answer_questions(
+                run_id, answers, sequence, "dismissed" if dismiss else None, source=source
+            )
 
     async def _answer_questions(
         self,
@@ -1598,22 +1608,9 @@ class RuntimeManager:
             answer = {item.id: {closed: True, **origin} for item in pending}
             payload: dict[str, Any] = {"sequence": sequence, closed: True, **origin}
         else:
-            expected = {f"{item.id}:{q['id']}" for item in pending for q in item.value["questions"]}
-            if (
-                not pending
-                or set(answers) != expected
-                or any(not a.strip() or len(a) > 4000 for a in answers.values())
-            ):
-                raise ValueError("Answer each question with up to 4,000 characters.")
-            answer = {
-                item.id: {
-                    "answers": {
-                        q["id"]: answers[f"{item.id}:{q['id']}"].strip() for q in item.value["questions"]
-                    }
-                }
-                for item in pending
-            }
-            payload = {"sequence": sequence, "answers": answers}
+            from .coding_questions import question_responses
+
+            answer, payload = question_responses(pending, answers, sequence, source)
         emit = self._emitter(run_id, self.conditions[run_id])
         await emit("questions_answered", payload)
         self.repository.update_run(run_id, status="queued", expected_status="waiting_approval")

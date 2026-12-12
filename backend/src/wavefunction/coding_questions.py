@@ -41,6 +41,25 @@ PARENT_REPLIED = (
 )
 
 
+def question_responses(pending, answers: dict[str, str], sequence: int, source: str | None):
+    expected = {f"{item.id}:{q['id']}" for item in pending for q in item.value["questions"]}
+    if (
+        not pending
+        or set(answers) != expected
+        or any(not a.strip() or len(a) > 4000 for a in answers.values())
+    ):
+        raise ValueError("Answer each question with up to 4,000 characters.")
+    origin = {"source": "remote"} if source == "remote" else {}
+    response = {
+        item.id: {
+            "answers": {q["id"]: answers[f"{item.id}:{q['id']}"].strip() for q in item.value["questions"]},
+            **origin,
+        }
+        for item in pending
+    }
+    return response, {"sequence": sequence, "answers": answers, **origin}
+
+
 def build_ask_user():
     @tool
     def ask_user(questions: list[Question]) -> str:
@@ -63,7 +82,8 @@ def build_ask_user():
             if result.get("source") == "parent":
                 return json.dumps({"questions": titles, "answered_by_parent": True, "note": PARENT_REPLIED})
             return json.dumps({"questions": titles, "answered_in_chat": True, "note": REPLIED})
-        return json.dumps({"questions": titles, "answers": result["answers"]})
+        origin = {"source": "Remote Control"} if result.get("source") == "remote" else {}
+        return json.dumps({"questions": titles, "answers": result["answers"], **origin})
 
     return ask_user
 

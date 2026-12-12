@@ -9,6 +9,7 @@ import io
 import json
 import logging
 import os
+import re
 import secrets
 from contextlib import suppress
 from tempfile import NamedTemporaryFile
@@ -46,6 +47,20 @@ def routing(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def valid_endpoint(value: str, scheme: str, path: str) -> bool:
+    try:
+        url = urlsplit(value)
+        host = url.hostname or ""
+        if not re.fullmatch(r"[a-z0-9.-]+", host):
+            return False
+        if host == "localhost" and url.scheme == scheme.removesuffix("s"):
+            scheme = url.scheme
+        port = f":{url.port}" if url.port else ""
+        return value == f"{scheme}://{host}{port}{path}"
+    except ValueError:
+        return False
+
+
 class Remote:
     def __init__(self, services):
         self.services = services
@@ -56,14 +71,9 @@ class Remote:
         self.enabled = bool(
             settings.desktop_token
             and not settings.development_auth_bypass
-            and self.origin
-            and self.relay
-            and (
-                self.origin.startswith("https://")
-                and self.relay.startswith("wss://")
-                or urlsplit(self.origin).hostname == "localhost"
-                and urlsplit(self.relay).hostname == "localhost"
-            )
+            and valid_endpoint(self.origin, "https", "")
+            and valid_endpoint(self.relay, "wss", "/v1")
+            and self.origin.startswith("https:") == self.relay.startswith("wss:")
         )
         self.active = False
         self.power_lock = asyncio.Lock()
@@ -102,18 +112,48 @@ class Remote:
                 raise HTTPException(409, "Remote Control is unavailable.")
             if self.active == active:
                 return
-            self.save(self.devices, active=active)
             if active:
+                self.save(self.devices, active=True)
                 self.resume()
             else:
-                await self.close()
+                self.active = False
+                try:
+                    self.persist_restriction()
+                finally:
+                    await self.close()
+
+    async def revoke(self, did: str):
+        async with self.power_lock:
+            try:
+                if self.devices.pop(did, None) is not None:
+                    self.persist_restriction()
+            finally:
+                await self.stop(did)
+
+    def persist_restriction(self):
+        try:
+            self.save(self.devices)
+        except OSError as error:
+            raise HTTPException(
+                503, "Access stopped, but the change could not be saved. Check disk space before restart."
+            ) from error
 
     def save(self, devices, *, active: bool | None = None):
         if active is None:
             active = self.active
-        with NamedTemporaryFile("w", dir=self.path.parent, delete=False) as f:
-            json.dump({"origin": self.origin, "relay": self.relay, "active": active, "devices": devices}, f)
-        os.replace(f.name, self.path)
+        temporary = None
+        try:
+            with NamedTemporaryFile("w", dir=self.path.parent, delete=False) as f:
+                temporary = f.name
+                json.dump(
+                    {"origin": self.origin, "relay": self.relay, "active": active, "devices": devices}, f
+                )
+            os.replace(temporary, self.path)
+        except BaseException:
+            if temporary is not None:
+                with suppress(OSError):
+                    os.unlink(temporary)
+            raise
         self.devices = devices
         self.active = active
 
@@ -396,9 +436,7 @@ def register_remote(app, get_services, authorize):
     @router.delete("/{did}", response_model=api.RemoteState)
     async def revoke(did: str):
         remote = get_services().remote
-        if did in remote.devices:
-            remote.save({key: d for key, d in remote.devices.items() if key != did})
-        await remote.stop(did)
+        await remote.revoke(did)
         return remote.state()
 
     app.include_router(router)

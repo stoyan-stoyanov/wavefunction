@@ -28,7 +28,7 @@ The tests drive the HTTP API, so find a behavior's tests by its route or name, n
 - Run pytest from this folder: `uv run --no-sync pytest tests/test_x.py -k name`. The whole suite: `npm run test:backend` from the root.
 - `tests/conftest.py` gives each run a temporary data folder and signs `gh` out. Its `coding` fixture serves the API over isolated services; `ScriptedModel`, `tool_call_message` and `script_gateway` drive real tool loops without a model. The plain helpers `create`, `git` and `repository` are in `tests/support.py`. No test module imports another.
 - Markers: `sandbox` (needs Seatbelt or `bwrap`; skipped elsewhere), `destructive` (runs real deletions; CI only, never locally), `live` (real external services; opt-in with `-m live`).
-- The irreversible-command classifier's table test is in `test_sandbox.py`, which is `destructive` as a whole, so it runs only in CI: try new cases locally by passing their text to `command_danger`.
+- `test_sandbox.py` is destructive and CI-only. Check command text locally with `command_danger`.
 - The budget (count and time) is in [docs/TESTING.md](../docs/TESTING.md) and enforced by `conftest.py`.
 
 ## Rules here
@@ -41,5 +41,6 @@ The tests drive the HTTP API, so find a behavior's tests by its route or name, n
 - `HTTPServer` hostname lookup can stall 35 s on macOS CI. `conftest.py` stubs `socket.getfqdn`, the OAuth callback skips it and test subprocesses use `socketserver`.
 - A root run with `folder_grants` is remote. Keep its restricted tools and folder ceiling on resume too.
 - Remote listeners keep the device dict. Edit in place and never persist guests.
+- Use `remote_git` for Remote reads and checkpoints. Desktop Git has broader grants.
 - Git on macOS writes paths precomposed (NFC), while a folder made in Finder keeps its accents decomposed (NFD) on disk: compare such paths normalized.
 - Compare builds on Python 3.12, as CI and the app do: 3.13 strips docstring indentation, which changes `tools_sha256`.

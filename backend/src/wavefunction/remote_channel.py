@@ -138,7 +138,9 @@ class Channel:
         credential_id = device.get("credential")
         if pairing == bool(credential_id):
             raise ValueError("Invalid pairing state")
-        await self.send({"challenge": encode(challenge), "credential": credential_id, "once": pairing})
+        await self.send(
+            {"challenge": encode(challenge), "credential": credential_id, "once": pairing, "protocol": 1}
+        )
         response = await self.read()
         if pairing and response == {"once": True}:
             return False

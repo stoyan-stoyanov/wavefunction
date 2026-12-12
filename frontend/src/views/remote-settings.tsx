@@ -166,10 +166,10 @@ export function RemoteSettings() {
     setBusy(true);
     try {
       await action();
-      refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Remote Control could not be updated.");
     } finally {
+      refresh();
       setBusy(false);
     }
   }
@@ -206,6 +206,9 @@ export function RemoteSettings() {
               <label htmlFor="remote-power" className="cursor-pointer text-sm font-medium">
                 Remote Control
               </label>
+              <span className="ml-2 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                Beta
+              </span>
               <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
                 Access Wavefunction from anywhere.
               </p>
@@ -219,64 +222,62 @@ export function RemoteSettings() {
               }
             />
           </div>
-          {state.active && (
-            <>
-              {state.devices.length > 0 && (
-                <NativeSection title="Paired devices">
-                  <div className="divide-y rounded-xl border bg-card">
-                    {state.devices.map((device) => (
-                      <DeviceRow
-                        key={device.id}
-                        device={device}
-                        busy={busy}
-                        remove={() => void change(() => remove(device.id))}
-                        update={(profile, done) =>
-                          void change(async () => {
-                            await request("/api/remote/" + device.id, {
-                              method: "PUT",
-                              body: JSON.stringify(profile),
-                            });
-                            done();
-                          })
-                        }
-                      />
-                    ))}
-                  </div>
-                </NativeSection>
-              )}
-              <div className="mt-5">
-                {state.devices.length >= 8 ? (
-                  <p className="text-sm text-muted-foreground">Remove a device before pairing another.</p>
-                ) : (
-                  <Button
-                    aria-expanded={pairing}
-                    aria-controls={pairing ? "pair-device" : undefined}
-                    disabled={busy}
-                    onClick={pairing ? cancel : invite}
-                  >
-                    <Plus />
-                    Add a device
-                  </Button>
-                )}
-                {pairing && (
-                  <Pairing
-                    state={state}
-                    invitation={invitation}
-                    creating={creating}
+          {state.devices.length > 0 && (
+            <NativeSection title="Paired devices">
+              <div className="divide-y rounded-xl border bg-card">
+                {state.devices.map((device) => (
+                  <DeviceRow
+                    key={device.id}
+                    device={device}
                     busy={busy}
-                    cancel={cancel}
-                    confirm={(id, profile) =>
-                      void change(() =>
-                        request("/api/remote/" + id + "/confirm", {
-                          method: "POST",
+                    remove={() => void change(() => remove(device.id))}
+                    update={(profile, done) =>
+                      void change(async () => {
+                        await request("/api/remote/" + device.id, {
+                          method: "PUT",
                           body: JSON.stringify(profile),
-                        }),
-                      )
+                        });
+                        done();
+                      })
                     }
                   />
-                )}
+                ))}
               </div>
-            </>
+            </NativeSection>
+          )}
+          {state.active && (
+            <div className="mt-5">
+              {state.devices.length >= 8 ? (
+                <p className="text-sm text-muted-foreground">Remove a device before pairing another.</p>
+              ) : (
+                <Button
+                  aria-expanded={pairing}
+                  aria-controls={pairing ? "pair-device" : undefined}
+                  disabled={busy}
+                  onClick={pairing ? cancel : invite}
+                >
+                  <Plus />
+                  Add a device
+                </Button>
+              )}
+              {pairing && (
+                <Pairing
+                  state={state}
+                  invitation={invitation}
+                  creating={creating}
+                  busy={busy}
+                  cancel={cancel}
+                  confirm={(id, profile) =>
+                    void change(() =>
+                      request("/api/remote/" + id + "/confirm", {
+                        method: "POST",
+                        body: JSON.stringify(profile),
+                      }),
+                    )
+                  }
+                />
+              )}
+            </div>
           )}
         </>
       )}

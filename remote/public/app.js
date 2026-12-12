@@ -357,6 +357,9 @@ async function receive(data, ws) {
     data.challenge &&
     Boolean(data.credential) !== Boolean(pair)
   ) {
+    if ((data.protocol ?? 1) !== 1) {
+      return finish("Update required", "Update Wavefunction on your computer and reload this page.");
+    }
     chooseAccess(data);
   } else if (phase === "compare" && data.compare) {
     phase = "pairing";

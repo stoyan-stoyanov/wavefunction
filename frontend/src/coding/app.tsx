@@ -716,6 +716,7 @@ const RunMessage = memo(function RunMessage({
       ) : (
         <UserMessage
           threadId={threadId}
+          label={run.kind === "remote" ? "Remote Control" : undefined}
           text={run.input.display_text ?? run.input.text}
           context={run.input.coding_context}
           files={files.get(run.id)}
@@ -735,11 +736,14 @@ const RunMessage = memo(function RunMessage({
             name={item.label ? "Your answer" : "Steering message"}
             label={
               item.label ??
-              (applied.has(item.id)
-                ? "Steering · Applied"
-                : active
-                  ? "Steering · Pending"
-                  : "Steering · Not applied")
+              ((item.event.payload.coding_context as { source?: string } | undefined)?.source === "remote"
+                ? "Remote Control · "
+                : "") +
+                (applied.has(item.id)
+                  ? "Steering · Applied"
+                  : active
+                    ? "Steering · Pending"
+                    : "Steering · Not applied")
             }
             checkpoint={run.checkpoints?.find(
               (point) => point.kind === "before_steering" && point.event_id === item.id,

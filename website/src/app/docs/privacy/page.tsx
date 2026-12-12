@@ -14,18 +14,32 @@ export default function Page() {
     <article>
       <DocHeader
         title="Privacy and security"
-        lede="Wavefunction collects nothing about you, keeps your work on your computer, and asks before it does anything it can’t undo."
-        updated="November 26, 2026"
+        lede="Wavefunction stores your work locally. You choose which services and paired devices can receive it."
+        updated="December 12, 2026"
       />
 
       <H2 id="telemetry">Zero telemetry</H2>
       <P>
-        Wavefunction sends no usage data, analytics or crash reports. What leaves your computer goes
-        only to the models, connectors and websites you use, and to GitHub to check for updates.
+        The desktop app sends no usage analytics or crash reports. It contacts GitHub to check for
+        updates and the models, connectors and websites you use.
       </P>
       <div className="mt-8">
         <PrivacyVisual />
       </div>
+
+      <H2 id="remote">Optional Remote Control</H2>
+      <P>
+        When you <A href="/docs/remote-control">pair a device</A>, its browser can read project and
+        chat names, recent messages, findings and eligible file changes. A device with control can
+        also start tasks and edit files. Your computer and the web app decrypt the content. The
+        relay forwards encrypted traffic and keeps live connections in memory. Hosting providers
+        can observe IP addresses, timing and traffic sizes and may log connection metadata.
+      </P>
+      <P>
+        Remembered devices store pairing data in the browser and on your computer. A one-time
+        connection keeps its credentials in memory. Use a trusted browser and keep QR codes private.
+        Removing a device prevents future access. It cannot erase data already seen.
+      </P>
 
       <H2 id="models">Keeping model requests private</H2>
       <List>

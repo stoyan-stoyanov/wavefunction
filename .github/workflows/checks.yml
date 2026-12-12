@@ -21,6 +21,7 @@ jobs:
     outputs:
       code: ${{ steps.classify.outputs.code }}
       app: ${{ steps.classify.outputs.app }}
+      remote: ${{ steps.remote.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,6 +43,40 @@ jobs:
           app_paths+='|^scripts/verify-(release|native|coding-features)\.py$'
           if echo "$changed" | grep -qE "$app_paths"; then app=true; else app=false; fi
           echo "app=$app" >> "$GITHUB_OUTPUT"
+      - id: remote
+        env:
+          BASE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base="${PR_BASE:-$BASE}"
+          if [ -n "$base" ] && sh remote/ignore-build.sh "$base" && git diff --quiet "$base" HEAD -- relay/ render.yaml .github/workflows/checks.yml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+  remote:
+    needs: changes
+    if: needs.changes.outputs.remote == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - run: npm --prefix relay ci --ignore-scripts
+      - run: npm --prefix relay test
+      - run: npm --prefix relay audit --omit=dev --audit-level=high
+      - name: Build browser and WebAssembly client with the production toolchain
+        env:
+          VERCEL: "1"
+          WAVEFUNCTION_REMOTE_RELAY: wss://relay.wavefunction.si/v1
+        run: |
+          sh remote/build.sh
+          test -s remote/dist/channel.wasm
+          grep -Fq "$WAVEFUNCTION_REMOTE_RELAY" remote/dist/index.html
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -301,7 +336,7 @@ jobs:
   # finds it a runner and so runs none of its steps.
   all-checks:
     if: always()
-    needs: [changes, frontend, backend, backend-macos, native, macos-app]
+    needs: [changes, frontend, backend, backend-macos, native, macos-app, remote]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

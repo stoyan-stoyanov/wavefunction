@@ -70,6 +70,7 @@ class ToolContext:
     local_read_only: bool = False
     # A helper inherits a ceiling on folder access; later grants cannot widen it.
     folder_grants: list[dict[str, Any]] | None = None
+    remote: bool = False
     working_directory: str | None = None
     repository_instructions: bool = False
     # What this run's file tools have read or saved, by path, so write_file replaces a file
@@ -101,10 +102,15 @@ class ToolContext:
                 else:
                     continue
                 effective.append(Grant(path, captured.writable and current.writable))
+        if self.remote:
+            # A Remote tool never needs the shared worktree metadata grants.
+            return [g for g in effective if str(g.path) == self.working_directory]
         return self.coding_workspace.worktree_grants(self.working_directory, effective)
 
     @property
     def local_scratch(self) -> Path:
+        if self.remote:
+            return self.tool_results_root / "remote" / (self.desktop_copy or self.agent_id)
         return self.tool_results_root / "local-computer" / (self.desktop_copy or self.agent_id)
 
     @property
@@ -741,7 +747,7 @@ def _build_local_tool(context: ToolContext, name: str) -> BaseTool:
     def ensure_access(path, writable):
         if context.folder_grants is not None:
             target = Path(path).expanduser().resolve()
-            if target.is_relative_to(context.local_scratch.resolve()):
+            if not context.remote and target.is_relative_to(context.local_scratch.resolve()):
                 return
             if any(
                 target.is_relative_to(grant.path) and (not writable or grant.writable)
@@ -767,6 +773,7 @@ def _build_local_tool(context: ToolContext, name: str) -> BaseTool:
         access_now,
         read_only=context.local_read_only,
         working_directory=context.working_directory,
+        remote_root=context.working_directory if context.remote else None,
         reads=context.file_reads,
         record_changes=record_changes,
         changed_by=changed_by,

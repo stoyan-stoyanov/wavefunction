@@ -1,5 +1,6 @@
 {
   "framework": null,
+  "ignoreCommand": "sh ignore-build.sh",
   "buildCommand": "sh build.sh",
   "outputDirectory": "dist",
   "headers": [

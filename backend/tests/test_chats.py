@@ -138,7 +138,18 @@ async def test_threads_isolate_context_folders_models_and_attachments(coding, tm
         await dispatch(
             services, connected, {"op": "send", "thread": later["id"], "text": "Edit", "scope": view["scope"]}
         )
-    # Moving a chat on the desktop must not silently grant another checkout.
+    # A stale send must never silently adopt another model or checkout.
+    changed = await client.patch(
+        f"/api/coding/threads/{b['id']}", json={"model": {"provider": "demo", "model": "another-demo"}}
+    )
+    assert changed.is_success
+    with pytest.raises(ValueError, match="Chat changed"):
+        await dispatch(
+            services,
+            connected,
+            {**chat, "op": "send", "text": "Edit", "run": second["id"], "scope": before["scope"]},
+        )
+    before = await dispatch(services, connected, chat)
     moved = await client.patch(f"/api/coding/threads/{b['id']}", json={"folder": str(folders[0])})
     assert moved.is_success
     with pytest.raises(ValueError, match="Chat changed"):
