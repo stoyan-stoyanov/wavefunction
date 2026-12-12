@@ -1,11 +1,13 @@
 // One process owns the live routes. No storage, HTTP proxying or message logging.
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import { pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 
-export function relay(origin) {
+export function relay(origin, { maxConnections = 48, render = false } = {}) {
   const waiting = new Map();
+  const sources = new Map();
   const server = createServer((req, res) => {
     if (req.method === "GET" && req.url === "/health") return res.end("ok");
     res.writeHead(404).end();
@@ -15,6 +17,14 @@ export function relay(origin) {
     maxPayload: 32768,
     perMessageDeflate: false,
   });
+  // Hold a short-lived quota for disconnected clients too. No identifiers
+  // leave the process. A rotating source cannot grow this table unboundedly.
+  const cleanup = setInterval(() => {
+    for (const [ip, source] of sources) {
+      if (!source.live && source.reset <= Date.now()) sources.delete(ip);
+    }
+  }, 30000).unref();
+  server.once("close", () => clearInterval(cleanup));
   server.on("upgrade", (req, socket, head) => {
     if (
       req.url !== "/v1" ||
@@ -23,6 +33,22 @@ export function relay(origin) {
     ) {
       return socket.destroy();
     }
+    // Only the hosted service sits behind Render ingress. Never take the
+    // caller-supplied first address of a forwarded chain.
+    const forwarded = render && req.headers["x-forwarded-for"]?.split(",").at(-1)?.trim();
+    const ip = forwarded && isIP(forwarded) ? forwarded : socket.remoteAddress;
+    const source = sources.get(ip) ?? { live: 0, attempts: 0, reset: 0 };
+    if (!sources.has(ip) && sources.size >= 4096) return socket.destroy();
+    if (source.reset <= Date.now()) {
+      source.reset = Date.now() + 60000;
+      source.attempts = 0;
+    }
+    if (source.live >= maxConnections || ++source.attempts > 120) {
+      return socket.end("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
+    }
+    sources.set(ip, source);
+    source.live++;
+    socket.once("close", () => source.live--);
     sockets.handleUpgrade(req, socket, head, (ws) => {
       let route, peer;
       let budget = 1024 * 1024,
@@ -98,7 +124,7 @@ if (pathToFileURL(process.argv[1]).href === import.meta.url) {
   const origin = new URL(process.env.REMOTE_ORIGIN);
   if (origin.protocol !== "https:" && origin.hostname !== "localhost")
     throw Error("HTTPS required");
-  relay(origin.origin).listen(
+  relay(origin.origin, { render: process.env.RENDER === "true" }).listen(
     Number(process.env.PORT || 10000),
     process.env.HOST || "0.0.0.0",
   );
