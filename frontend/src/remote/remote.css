@@ -25,7 +25,36 @@
   display: none;
 }
 .remote-chat {
+  position: relative;
   background: var(--background);
+}
+.remote-chat .shell-titlebar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(46px + env(safe-area-inset-top));
+  padding-block: env(safe-area-inset-top) 0;
+  color: var(--foreground);
+  box-shadow: inset 0 -1px 0 color-mix(in oklch, var(--foreground) 12%, transparent);
+  transition: opacity 160ms ease;
+}
+.remote-chat .shell-titlebar[data-visible="false"] {
+  visibility: hidden;
+  opacity: 0;
+}
+.remote-chat .quick-back {
+  position: absolute;
+  left: 12px;
+  bottom: max(21px, calc(env(safe-area-inset-bottom) + 5px));
+  z-index: 1;
+}
+.remote-chat:has(.coding-composer) .quick-back {
+  display: none;
+}
+.remote-chat .remote-scroll {
+  padding-block-start: calc(60px + env(safe-area-inset-top));
+}
+.remote-chat .closed-composer {
+  padding-left: 42px;
 }
 .remote-screen .coding-sidebar {
   background: var(--sidebar);
@@ -40,6 +69,7 @@
   color: var(--foreground);
 }
 .remote-screen .sidebar-projects-heading h1 {
+  margin-right: auto;
   font-size: 21px;
   line-height: 1.4;
   font-weight: 600;
@@ -61,26 +91,20 @@
 .remote-screen button:active {
   background: var(--accent);
 }
-.search-box {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.remote-screen .sidebar-projects-heading button[aria-expanded="true"] {
   background: var(--accent);
-  padding: 0 12px;
-  margin: 0 6px 16px;
-  color: var(--muted-foreground);
-  border-radius: var(--radius-md);
-}
-.search-box input {
-  min-width: 0;
-  width: 100%;
-  height: 40px;
-  outline: none;
-  font-size: 16px;
   color: var(--foreground);
 }
-.search-box:focus-within {
-  box-shadow: 0 0 0 2px var(--ring);
+.search-box {
+  margin: 2px 5px 14px;
+}
+.search-box input {
+  font-size: 16px;
+}
+.search-box .icon-button {
+  position: absolute;
+  right: 0;
+  top: 0;
 }
 .search-box input::-webkit-search-cancel-button {
   display: none;
@@ -212,12 +236,28 @@
   border: 2px solid var(--background);
   background: #3987f4;
 }
+.remote-chat .remote-dock.composer-dock {
+  position: relative;
+}
+.remote-dock .coding-composer {
+  position: relative;
+  max-width: 704px;
+  margin-inline: auto;
+}
+.close-composer {
+  position: absolute;
+  right: 4px;
+  top: 5px;
+  border-radius: 50%;
+}
 .remote-dock .coding-composer > textarea {
+  padding-right: 48px;
   font-size: 16px;
   max-height: min(24dvh, 210px);
 }
 .remote-dock .composer-toolbar {
   gap: 8px;
+  padding-left: 18px;
 }
 .remote-dock .model-selector {
   font-size: 12px !important;
@@ -310,6 +350,9 @@
   color: var(--muted-foreground);
 }
 @media (prefers-reduced-motion: reduce) {
+  .remote-chat .shell-titlebar {
+    transition: none;
+  }
   .animate-spin {
     animation: none;
   }
@@ -321,6 +364,9 @@
     display: flex;
     width: clamp(224px, 34%, 312px);
     border-right: 1px solid var(--border);
+  }
+  .remote-chat .closed-composer {
+    padding-left: 0;
   }
   .remote-screen .narrow-only {
     display: none;
@@ -354,28 +400,47 @@
   }
 }
 
-.remote-dock .coding-composer {
-  max-width: 704px;
-  margin-inline: auto;
-}
 .install-banner {
-  display: flex;
-  align-items: center;
+  position: relative;
+  display: grid;
+  gap: 6px;
+  padding: 15px;
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   margin: 6px 0;
+  line-height: 1.45;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.install-banner > p {
+  text-wrap: pretty;
+}
+.install-banner .install-title {
+  padding-right: 22px;
+  text-wrap: balance;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.install-banner > .icon-button {
+  position: absolute;
+  right: 2px;
+  top: 4px;
 }
 .install-action {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 0 6px 10px;
-  flex: 1;
-  min-height: 44px;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 6px;
+  min-height: 38px;
   font-size: 13px;
   font-weight: 500;
-  text-align: left;
+  padding: 0 8px;
+  border-radius: var(--radius-lg);
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 .install-help {
   width: min(360px, calc(100vw - 32px));
@@ -418,4 +483,77 @@
   margin-top: 20px;
   font-size: 13px;
   color: var(--muted-foreground);
+}
+
+.remote-settings {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: var(--background);
+  overflow: auto;
+}
+.remote-settings nav {
+  border-bottom: 1px solid var(--border);
+}
+.remote-settings h1 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.settings-content {
+  margin: 0 auto;
+  max-width: 620px;
+  padding: 0 18px max(24px, env(safe-area-inset-bottom));
+  font-size: 15px;
+}
+.settings-content h2 {
+  font-size: 15px;
+  font-weight: 550;
+  margin: 28px 0 10px;
+}
+.setting-row {
+  background: var(--card);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 56px;
+  width: 100%;
+  padding: 12px 15px;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border);
+}
+.theme-choices {
+  display: flex;
+  margin-left: auto;
+  padding: 3px;
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+}
+.theme-choices button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 36px;
+  gap: 6px;
+  padding: 0 12px;
+  font-size: 14px;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+}
+.theme-choices button[aria-pressed="true"] {
+  color: var(--foreground);
+  background: var(--card);
+  box-shadow: var(--elevation-1);
+}
+.disconnect {
+  color: var(--destructive);
+}
+.settings-content p {
+  margin: 9px 4px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.remote-screen[inert] + .reconnect {
+  z-index: 5;
 }

@@ -1,16 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  ArrowLeft,
-  ChevronDown,
-  Code,
-  FileDiff,
-  ListChecks,
-  Lock,
-  LogOut,
-  RefreshCw,
-  Square,
-  SquarePen,
-} from "lucide-react";
+import { ArrowLeft, X, Code, FileDiff, ListChecks, RefreshCw, Square, SquarePen } from "lucide-react";
 import { Streamdown, type Components } from "streamdown";
 import { AssistantMessage, CompactionNote, SendButton, TaskStatus, UserBubble } from "../coding/chat-parts";
 import { runActivity } from "../coding/run-status";
@@ -170,9 +159,18 @@ function Composer({
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = el.scrollHeight + "px";
-  }, [draft, open, available]);
+    const resize = () => {
+      el.style.height = "auto";
+      el.style.height = el.scrollHeight + "px";
+    };
+    resize();
+    el.addEventListener("input", resize);
+    window.addEventListener("resize", resize);
+    return () => {
+      el.removeEventListener("input", resize);
+      window.removeEventListener("resize", resize);
+    };
+  }, [open, available]);
   async function submit() {
     if (!draft.trim() || busy || !available) return;
     if ((await act({ op: data.run ? "steer" : "send", text: draft })) && drafts.get(thread) === draft) {
@@ -191,7 +189,7 @@ function Composer({
     </button>
   );
   return (
-    <div className="remote-dock">
+    <div className={open && available ? "remote-dock composer-dock" : "remote-dock"}>
       {open && available ? (
         <div className="coding-composer">
           <textarea
@@ -216,10 +214,14 @@ function Composer({
               }
             }}
           />
+          <button
+            className="icon-button close-composer"
+            aria-label="Close message input"
+            onClick={() => setOpen(false)}
+          >
+            <X size={18} />
+          </button>
           <div className="composer-toolbar">
-            <button className="icon-button" aria-label="Collapse message" onClick={() => setOpen(false)}>
-              <ChevronDown size={18} />
-            </button>
             <span className="model-selector truncate">{data.model}</span>
             <span className="composer-chip">
               {data.mode === "plan" ? (
@@ -322,8 +324,6 @@ type ChatProps = {
   back: () => void;
   revision: number;
   drafts: Map<string, string>;
-  exit: () => void;
-  once: boolean;
 };
 function ChatNavigation({
   thread,
@@ -332,41 +332,116 @@ function ChatNavigation({
   back,
   changes,
   refresh,
-  once,
-  exit,
-}: Pick<ChatProps, "thread" | "back" | "once" | "exit"> & {
+  visible,
+}: Pick<ChatProps, "thread" | "back"> & {
+  visible: boolean;
   data?: Transcript;
   busy: boolean;
   changes: () => void;
   refresh: () => void;
 }) {
   return (
-    <nav>
-      <button
-        className="icon-button narrow-only"
-        aria-label="Back to projects"
-        disabled={busy}
-        onClick={back}
-      >
-        <ArrowLeft size={19} />
-      </button>
-      <h2 className="truncate">{thread.title}</h2>
-      {data && !data.view_only && (
-        <button className="icon-button" disabled={busy} aria-label="Changes" onClick={changes}>
-          <FileDiff size={18} />
+    <>
+      {!visible && (
+        <button
+          className="icon-button narrow-only quick-back"
+          disabled={busy}
+          aria-label="Back to projects"
+          onClick={back}
+        >
+          <ArrowLeft size={20} />
         </button>
       )}
-      <button className="icon-button" disabled={busy} aria-label="Refresh" onClick={refresh}>
-        <RefreshCw size={16} />
-      </button>
-      <button className="icon-button narrow-only" aria-label={once ? "Disconnect" : "Lock"} onClick={exit}>
-        {once ? <LogOut size={17} /> : <Lock size={17} />}
-      </button>
-    </nav>
+      <nav className="shell-titlebar" aria-label="Chat" data-visible={visible}>
+        <button
+          className="icon-button narrow-only"
+          aria-label="Back to projects"
+          disabled={busy}
+          onClick={back}
+        >
+          <ArrowLeft size={19} />
+        </button>
+        <h2 className="truncate">{thread.title}</h2>
+        {data && !data.view_only && (
+          <button className="icon-button" disabled={busy} aria-label="Changes" onClick={changes}>
+            <FileDiff size={18} />
+          </button>
+        )}
+        <button className="icon-button" disabled={busy} aria-label="Refresh" onClick={refresh}>
+          <RefreshCw size={16} />
+        </button>
+      </nav>
+    </>
   );
 }
 
-export function Chat({ thread, control, request, back, revision, drafts, exit, once }: ChatProps) {
+function useChatScroll(showingFiles: boolean) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const previous = useRef(0);
+  const touchY = useRef(0);
+  const [visible, setVisible] = useState(false);
+
+  // Keep the last message in sight as the composer or keyboard resizes.
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      if (!follow.current) return;
+      el.scrollTop = el.scrollHeight;
+      previous.current = el.scrollTop;
+    });
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, [showingFiles]);
+
+  function onScroll() {
+    const el = viewport.current;
+    if (!el) return;
+    const end = el.scrollHeight - el.clientHeight;
+    const top = Math.max(0, Math.min(el.scrollTop, end));
+    const delta = top - previous.current;
+    follow.current = end - top <= 1 || (delta >= 0 && end - top < 90);
+    if (end - top <= 1 && end > 0) setVisible(false);
+    else if (delta) setVisible(delta < 0);
+    previous.current = top;
+  }
+
+  // A short chat has no scroll events. A pull or wheel gesture still works.
+  function gesture(distance: number) {
+    const el = viewport.current;
+    if (el && el.scrollTop <= 0 && distance) setVisible(distance < 0);
+  }
+
+  return {
+    viewport,
+    followEnd() {
+      follow.current = true;
+      setVisible(false);
+    },
+    visible,
+    handlers: {
+      onScroll,
+      onWheel: (event: React.WheelEvent) => gesture(event.deltaY),
+      onTouchStart: (event: React.TouchEvent) => {
+        touchY.current = event.touches[0].clientY;
+      },
+      onTouchMove: (event: React.TouchEvent) => {
+        const y = event.touches[0].clientY;
+        if (Math.abs(touchY.current - y) < 10) return;
+        gesture(touchY.current - y);
+        touchY.current = y;
+      },
+      onKeyDown: (event: React.KeyboardEvent) => {
+        if (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home") setVisible(true);
+        if (event.key === "ArrowDown" || event.key === "PageDown" || event.key === "End") setVisible(false);
+      },
+    },
+  };
+}
+
+export function Chat({ thread, control, request, back, revision, drafts }: ChatProps) {
   const [data, setData] = useState<Transcript>();
   const [files, setFiles] = useState<{ paths: string[]; total: number }>();
   const [sending, setSending] = useState(false);
@@ -374,8 +449,7 @@ export function Chat({ thread, control, request, back, revision, drafts, exit, o
   const [refresh, setRefresh] = useState(0);
   const version = useRef<string | undefined>(undefined);
   const polling = useRef(1300);
-  const viewport = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
+  const { viewport, followEnd, visible, handlers } = useChatScroll(!!files);
   const update = useCallback(async () => {
     setLoading(true);
     const next = await request<Transcript | { unchanged: true }>({
@@ -404,10 +478,6 @@ export function Chat({ thread, control, request, back, revision, drafts, exit, o
       window.clearTimeout(timer);
     };
   }, [files, sending, revision, refresh, update]);
-  useLayoutEffect(() => {
-    const el = viewport.current;
-    if (el && follow.current) el.scrollTop = el.scrollHeight;
-  }, [data, files]);
   const allowed = !!data && (data.control ?? control) && !data.view_only;
   async function act(command: Command) {
     if (!data || sending || loading || !allowed) return false;
@@ -420,7 +490,7 @@ export function Chat({ thread, control, request, back, revision, drafts, exit, o
       sequence: data.sequence ?? 0,
     });
     setSending(false);
-    if (result?.accepted) follow.current = true;
+    if (result?.accepted) followEnd();
     return !!result?.accepted;
   }
   async function changes() {
@@ -443,7 +513,7 @@ export function Chat({ thread, control, request, back, revision, drafts, exit, o
       />
     );
   return (
-    <article className="remote-chat">
+    <article className="remote-chat" aria-label={thread.title}>
       <ChatNavigation
         thread={thread}
         data={data}
@@ -451,17 +521,9 @@ export function Chat({ thread, control, request, back, revision, drafts, exit, o
         back={back}
         changes={changes}
         refresh={() => setRefresh((n) => n + 1)}
-        once={once}
-        exit={exit}
+        visible={visible}
       />
-      <div
-        className="remote-scroll"
-        ref={viewport}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
-        }}
-      >
+      <div className="remote-scroll" ref={viewport} tabIndex={0} {...handlers}>
         <div className="coding-exchange">
           {!data && <TaskStatus status="Loading chat…" />}
           {data?.messages.map((message, i) => (

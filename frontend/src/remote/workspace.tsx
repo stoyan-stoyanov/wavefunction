@@ -5,13 +5,14 @@ import {
   CircleAlert,
   CornerDownRight,
   LoaderCircle,
-  Lock,
-  LogOut,
+  Settings,
   Pin,
   RefreshCw,
   Search,
   X,
 } from "lucide-react";
+import { Input } from "../components/ui/input";
+import { RemoteSettings } from "./settings";
 import { ProjectIcon } from "../coding/project-appearance";
 import { Chat } from "./chat";
 import { InstallBanner } from "./install";
@@ -135,16 +136,16 @@ function Projects({
   request,
   select,
   revision,
-  once,
-  exit,
+  openSettings,
 }: {
+  openSettings: () => void;
   current?: string;
   request: Request;
   select: (thread: Thread, control: boolean) => void;
-} & Pick<Session, "revision" | "once" | "exit">) {
+} & Pick<Session, "revision">) {
   const [projects, setProjects] = useState<Project[]>();
   const [allowed, setAllowed] = useState(false);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [syncing, setSyncing] = useState(true);
   useEffect(() => {
@@ -176,7 +177,7 @@ function Projects({
       disposed = true;
     };
   }, [request, revision, refresh]);
-  const query = search.trim().toLowerCase();
+  const query = search?.trim().toLowerCase() ?? "";
   const shown = projects?.filter(
     (p) => p.name.toLowerCase().includes(query) || p.items.some((t) => t.title.toLowerCase().includes(query)),
   );
@@ -185,6 +186,14 @@ function Projects({
       <div className="sidebar-scroll">
         <div className="sidebar-section sidebar-projects-heading">
           <h1>Projects</h1>
+          <button
+            aria-label="Search"
+            aria-expanded={search !== null}
+            className="icon-button"
+            onClick={() => setSearch(search === null ? "" : null)}
+          >
+            <Search size={17} />
+          </button>
           <button
             aria-label="Refresh projects"
             disabled={syncing}
@@ -197,21 +206,33 @@ function Projects({
             <RefreshCw className={syncing ? "animate-spin" : ""} size={16} />
           </button>
         </div>
-        <div className="search-box">
-          <Search size={16} />
-          <input
-            type="search"
-            aria-label="Search projects and chats"
-            placeholder="Search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          {search && (
-            <button aria-label="Clear search" onClick={() => setSearch("")}>
-              <X size={15} />
-            </button>
-          )}
-        </div>
+        {search !== null && (
+          <div className="search-box relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              autoFocus
+              type="search"
+              className="h-10 pr-9 pl-9"
+              aria-label="Search projects and chats"
+              placeholder="Search projects and chats"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setSearch(null);
+              }}
+            />
+            {search && (
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Clear search"
+                onClick={() => setSearch("")}
+              >
+                <X size={15} />
+              </button>
+            )}
+          </div>
+        )}
         {shown?.map((project) => (
           <ProjectGroup
             key={project.id}
@@ -232,9 +253,9 @@ function Projects({
       </div>
       <div className="sidebar-bottom">
         <InstallBanner />
-        <button onClick={exit}>
-          {once ? <LogOut /> : <Lock />}
-          {once ? "Disconnect" : "Lock"}
+        <button onClick={openSettings}>
+          <Settings size={17} />
+          Settings
         </button>
       </div>
     </aside>
@@ -244,6 +265,7 @@ function Projects({
 export function Workspace({ rpc, once, exit, paused, revision }: Session) {
   const [selected, setSelected] = useState<{ thread: Thread; control: boolean }>();
   const [error, setError] = useState("");
+  const [settings, setSettings] = useState(false);
   // Sidebar and chat can refresh together. The encrypted channel accepts one
   // outstanding request at a time, so send them in order, once each.
   const pending = useRef(Promise.resolve());
@@ -276,13 +298,12 @@ export function Workspace({ rpc, once, exit, paused, revision }: Session) {
             </button>
           </div>
         )}
-        <div className="remote-panes">
+        <div className="remote-panes" inert={settings}>
           <Projects
             current={selected?.thread.id}
             request={request}
             revision={revision + listRefresh}
-            once={once}
-            exit={exit}
+            openSettings={() => setSettings(true)}
             select={(thread, control) => {
               setSelected({ thread, control });
               setError("");
@@ -301,8 +322,6 @@ export function Workspace({ rpc, once, exit, paused, revision }: Session) {
                   setListRefresh((n) => n + 1);
                   setError("");
                 }}
-                exit={exit}
-                once={once}
               />
             </div>
           ) : (
@@ -312,6 +331,7 @@ export function Workspace({ rpc, once, exit, paused, revision }: Session) {
             </div>
           )}
         </div>
+        {settings && <RemoteSettings back={() => setSettings(false)} once={once} exit={exit} />}
       </div>
       {paused && (
         <div className="reconnect">

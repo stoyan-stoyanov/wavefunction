@@ -29,13 +29,14 @@ test("a remote chat follows live task steps and retains its draft across a recon
     request,
     back: vi.fn(),
     drafts: new Map(),
-    exit: vi.fn(),
-    once: true,
   };
   const { rerender } = render(<Chat {...props} revision={0} />);
   expect(await screen.findByText("Thinking")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Message Wavefunction" }));
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "Keep this draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Close message input" }));
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Message Wavefunction" }));
   rerender(<Chat {...props} revision={1} />);
   expect(await screen.findByText("Working")).toBeVisible();
   rerender(<Chat {...props} revision={2} />);

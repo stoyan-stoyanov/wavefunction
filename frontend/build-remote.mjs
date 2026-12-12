@@ -8,6 +8,7 @@ const root = import.meta.dirname;
 await build({
   root,
   configFile: false,
+  resolve: { alias: { "@": path.join(root, "src") } },
   publicDir: false,
   plugins: [react(), tailwindcss()],
   build: {

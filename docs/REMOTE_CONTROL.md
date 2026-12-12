@@ -5,10 +5,12 @@ Remote Control pairs one browser profile with a running Wavefunction desktop. Th
 ## Pair a device
 
 1. Turn on **Settings → Remote Control** and click **Add a device**. Each new pairing shares **all projects and chats**, including future and archived chats. Devices paired with an earlier preview retain their original selections until you remove them and pair again.
-2. Scan the QR code with your phone. You can change the suggested name, icon and color without changing the code. Each invitation is private and expires after two minutes.
+2. On your phone, open [Wavefunction Remote](https://wavefunction-remote.vercel.app) and tap **Scan QR code** or scan with the phone’s camera. You can change the suggested name, icon and color without changing the code. Each invitation is private and expires after two minutes.
 3. On your phone, choose **Remember this device** to create a passkey for later access, or **Connect once** for a single session without a passkey.
 4. Compare the six digits on both screens. Click **Codes match** on the desktop only if they match. New devices can control eligible chats by default. Existing view-only devices keep their permissions.
-5. Open a chat from **Projects**. Tap the pencil in the bottom right to write a message. At 600 CSS pixels and wider, the project sidebar stays open beside the chat. You can follow task progress and see when Wavefunction needs an answer.
+5. Open a chat from **Projects**. Tap the pencil in the bottom right to write a message. Close the input with **×** to keep your draft. Scroll up to reveal the chat controls and down to hide them. At 600 CSS pixels and wider, the project sidebar stays open beside the chat.
+
+Tap the search icon beside refresh to filter projects and chats by name. Tap it again to clear and close search. Choose **Settings** below the project list to switch between **Light** and **Dark** on this device or **Disconnect**.
 
 ## Install on your device
 
@@ -19,7 +21,7 @@ Launch Wavefunction from its icon. If the app has separate storage from the brow
 ## Reconnect and manage devices
 
 - Switching apps during **Connect once** keeps your chat and draft in the same tab. It reconnects after a brief interruption and refreshes the chat without resending your last action. Check the chat before retrying an interrupted message. **Disconnect**, reloading, closing the tab or the phone discarding it requires another scan.
-- For a remembered device, use **Lock** when finished. Return to the [test client](https://wavefunction-remote.vercel.app) in the same browser profile and unlock with your passkey.
+- For a remembered device, **Settings → Disconnect** locks the connection and keeps the pairing. Return to the [test client](https://wavefunction-remote.vercel.app) in the same browser profile and unlock with your passkey.
 - Click **Add a device** again for a separate QR code. Use the **•••** menu beside a paired device to rename it, change its appearance, restrict access with **Manage permissions → View only** or remove it.
 - Turning **Remote Control** off disconnects everyone and cancels any pending invitation. Turn it back on to let remembered devices reconnect without scanning. The switch setting survives a desktop restart.
 - **Settings → Remote Control → ••• → Remove device** on the desktop stops future access. It cannot erase information already seen or stop tasks already started. **Forget this desktop** removes the local browser pairing only.

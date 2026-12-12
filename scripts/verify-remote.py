@@ -58,6 +58,8 @@ def scan_in_app(page, origin, png):
     # Supply the synthetic QR as a camera frame. Never request a real camera.
     page.add_init_script("Object.defineProperty(navigator, 'standalone', { value: true })")
     page.goto(origin)
+    page.get_by_role("heading", name="On your computer").wait_for()
+    assert page.get_by_role("listitem").count() == 3
     page.evaluate(
         """async encoded => {
         const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
@@ -118,6 +120,39 @@ def manage(desktop, device, item):
     desktop.get_by_role("menuitem", name=item, exact=True).click()
 
 
+def check_sidebar(guest):
+    search = guest.get_by_role("searchbox")
+    assert not search.is_visible()
+    click(guest, "Search")
+    search.fill("Second")
+    assert not guest.get_by_role("button", name="Welcome to Wavefunction").is_visible()
+    click(guest, "Search")
+    assert not search.is_visible()
+    guest.get_by_role("button", name="Welcome to Wavefunction").wait_for()
+    click(guest, "Settings")
+    for theme in ("Light", "Dark"):
+        click(guest, theme)
+        assert guest.get_by_role("button", name=theme).get_attribute("aria-pressed") == "true"
+        assert guest.evaluate('document.documentElement.classList.contains("dark")') == (theme == "Dark")
+    click(guest, "Back from settings")
+    assert not guest.get_by_role("button", name="Disconnect").is_visible()
+    print("Toggled project search and switched between dark and light themes.", flush=True)
+
+
+def check_chat_scroll(phone):
+    # The completed transcript is long enough to scroll on a landscape phone.
+    phone.set_viewport_size({"width": 390, "height": 320})
+    header = phone.get_by_role("navigation", name="Chat")
+    header.wait_for(state="hidden")
+    phone.mouse.move(150, 145)
+    phone.mouse.wheel(0, -180)
+    header.wait_for()
+    phone.mouse.wheel(0, 120)
+    header.wait_for(state="hidden")
+    phone.mouse.wheel(0, -180)
+    header.wait_for()
+
+
 def check_guest(browser, desktop, records):
     guest = browser.new_page(viewport={"width": 390, "height": 844}, user_agent="Mozilla/5.0 (iPhone) Safari")
     guest.add_init_script("""
@@ -139,15 +174,20 @@ def check_guest(browser, desktop, records):
     guest.get_by_text("Add to Home Screen", exact=True).wait_for()
     click(guest, "Close instructions")
     click(guest, "Dismiss install banner")
+    check_sidebar(guest)
     click(guest, "Second project chat")
-    guest.get_by_role("heading", name="Second project chat").wait_for()
+    guest.get_by_role("article", name="Second project chat").wait_for()
     click(guest, "Welcome to Wavefunction")
-    guest.get_by_role("heading", name="Welcome to Wavefunction").wait_for()
+    guest.get_by_role("article", name="Welcome to Wavefunction").wait_for()
     click(guest, "Message Wavefunction")
     draft = guest.get_by_role("textbox", name="Message")
     draft.fill("A draft survives a background interruption")
     guest.set_viewport_size({"width": 390, "height": 844})
     assert not sidebar.is_visible()
+    # The shorter width wraps the draft and should grow the field to fit it.
+    assert draft.evaluate(
+        "el => new Promise(resolve => requestAnimationFrame(() => resolve(el.scrollHeight <= el.clientHeight + 1)))"
+    )
     # Freeze the page like a background mobile tab and lose its WebSocket.
     cdp_guest = guest.context.new_cdp_session(guest)
     guest.context.set_offline(True)
@@ -173,13 +213,20 @@ def check_guest(browser, desktop, records):
     guest.get_by_text("Synthetic reply", exact=False).wait_for(timeout=65000)
     assert guest.get_by_role("group", name="Your message").count() == 1
     assert draft.input_value() == "Test an interrupted message"
+    click(guest, "Close message input")
+    click(guest, "Message Wavefunction")
+    assert draft.input_value() == "Test an interrupted message"
+    click(guest, "Close message input")
     click(guest, "Back to projects")
     guest.get_by_role("button", name="Second project chat").wait_for()
     print("Returned to the same one-time session with the draft intact.", flush=True)
     assert json.loads(records.read_text())["devices"] == {}
+    click(guest, "Settings")
     click(guest, "Disconnect")
     guest.reload()
     guest.get_by_role("heading", name="Pair a device").wait_for()
+    guest.get_by_role("button", name="Scan QR code").wait_for()
+    assert guest.evaluate('document.documentElement.classList.contains("dark")')
     desktop.get_by_text("Paired devices", exact=True).wait_for(state="hidden", timeout=12000)
     print("Connected once without a passkey. No pairing survived disconnect.", flush=True)
     return guest
@@ -244,6 +291,8 @@ def check(browser, ui, token, folder):
         desktop.get_by_role("switch", name="View only").click()
         click(desktop, "Save")
         desktop.get_by_text("Save", exact=True).wait_for(state="hidden")
+        phone.mouse.move(130, 220)
+        phone.mouse.wheel(0, -100)
         click(phone, "Refresh")
         phone.get_by_role("button", name="Message Wavefunction").wait_for(
             state="visible" if allowed else "hidden"
@@ -286,11 +335,12 @@ def check(browser, ui, token, folder):
     phone.get_by_role("button", name="Message Wavefunction").wait_for()
     click(phone, "Back to projects")
     phone.get_by_role("heading", name="Projects").wait_for()
-    click(phone, "Lock")
+    click(phone, "Settings")
+    click(phone, "Disconnect")
     phone.reload()
     click(phone, "Unlock")
     click(phone, "Welcome to Wavefunction")
-    phone.get_by_role("heading", name="Welcome to Wavefunction").wait_for()
+    phone.get_by_role("article", name="Welcome to Wavefunction").wait_for()
     print("Both projects were visible. Reconnected with the saved passkey.", flush=True)
     message = phone.get_by_role("textbox", name="Message")
     click(phone, "Message Wavefunction")
@@ -304,6 +354,7 @@ def check(browser, ui, token, folder):
     click(phone, "Send")
     phone.get_by_text("Added a greeting test", exact=False).wait_for()
     assert "{name[1:]}" in (folder / "app.py").read_text()
+    check_chat_scroll(phone)
     click(phone, "Changes")
     click(phone, "app.py")
     phone.locator("pre:visible").filter(has_text="{name[1:]}").wait_for()

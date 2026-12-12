@@ -1,9 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { Workspace, type Session } from "./workspace";
 
-export { inApp } from "../lib/platform";
-
-// Load the decoder only after the user asks to scan in the installed app.
+// Load the decoder only after the user asks to scan in the browser or installed app.
 export async function scan(video: HTMLVideoElement, signal: AbortSignal) {
   const stream = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: { ideal: "environment" } },

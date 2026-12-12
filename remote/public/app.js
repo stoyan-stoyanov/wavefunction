@@ -1,4 +1,4 @@
-import { inApp, scan, workspace } from "./workspace.js";
+import { scan, workspace } from "./workspace.js";
 
 const invitation = location.hash;
 history.replaceState(null, "", "/");
@@ -8,11 +8,6 @@ let pair = invitationFormat.exec(invitation);
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 const main = document.querySelector("main");
-const theme = matchMedia("(prefers-color-scheme: dark)");
-const setTheme = () =>
-  document.documentElement.classList.toggle("dark", theme.matches);
-setTheme();
-theme.addEventListener("change", setTheme);
 let ui,
   idleUntil,
   guestUntil,
@@ -510,13 +505,21 @@ function joinRelay(status) {
   join();
 }
 
-function offerScan(
-  note = "On your computer, choose Remote Control → Add a device.",
-) {
+function offerScan(note) {
+  const steps = node("ol");
+  for (const text of [
+    "Open Settings in Wavefunction.",
+    "Turn on Remote Control.",
+    "Choose Add a device.",
+  ])
+    steps.append(node("li", text));
   gate(
     "Pair a device",
-    note,
+    "",
+    node("h2", "On your computer"),
+    steps,
     button("Scan QR code", scanInvitation, "primary"),
+    ...(note ? [node("small", note)] : []),
   );
 }
 
@@ -571,15 +574,7 @@ async function boot() {
     device = stored;
     return connect();
   }
-  if (inApp()) return offerScan();
-  const steps = node("ol");
-  for (const text of [
-    "Open Settings → Remote Control.",
-    "Turn it on and choose Add a device.",
-    "Scan the QR code and match the digits.",
-  ])
-    steps.append(node("li", text));
-  gate("Pair a device", "On your computer", steps);
+  offerScan();
 }
 function foreground() {
   if (!ui || document.hidden || !active) return;

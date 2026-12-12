@@ -88,8 +88,13 @@ export function InstallBanner() {
     }
     help.current?.showModal();
   }
+  const menu = installMenu();
+  const destination =
+    menu === "share" || menu === "android" ? "Home Screen" : menu === "dock" ? "Dock" : "desktop";
   return (
     <div className="install-banner">
+      <p className="install-title">Our native app is coming soon</p>
+      <p>For now, add the web app to your {destination}.</p>
       <button className="install-action" onClick={() => void install()}>
         <Download size={17} />
         Install Wavefunction

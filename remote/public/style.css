@@ -73,12 +73,19 @@ main {
 .gate button:active {
   opacity: 0.8;
 }
+.gate h2 {
+  margin-top: 12px;
+  align-self: flex-start;
+  font-weight: 600;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
 .gate ol {
   display: grid;
   gap: 16px;
   counter-reset: step;
   text-align: left;
-  margin-top: 8px;
+  margin-top: -4px;
   padding: 20px;
   background: var(--card);
   border: 1px solid var(--border);
