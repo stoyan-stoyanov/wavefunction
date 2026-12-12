@@ -91,8 +91,12 @@ export async function workspace(main, rpc, active) {
       dirty = true;
     form.hidden = true;
     async function redraw() {
-      const data = await request({ op: "chat", thread });
-      if (!data || view !== page) return;
+      const data = await request({
+        op: "chat",
+        thread,
+        revision: current?.revision,
+      });
+      if (!data || data.unchanged || view !== page) return;
       const follow =
         !current ||
         document.documentElement.scrollHeight - window.scrollY - innerHeight <

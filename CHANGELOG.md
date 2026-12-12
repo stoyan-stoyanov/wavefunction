@@ -4,6 +4,10 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 ## Unreleased
 
+### Added
+
+- Experimental [Remote Control](docs/REMOTE_CONTROL.md) lets you pair a trusted browser in Settings, follow selected chats and review changes without an account. Turn on **Allow control** to send messages, answer questions and stop tasks.
+
 ## 0.7.1 - 2026-12-11
 
 ### Added

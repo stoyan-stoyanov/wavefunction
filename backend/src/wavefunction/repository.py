@@ -555,6 +555,19 @@ class Repository:
                 totals[parent] = merge_usage(totals.get(parent), json.loads(usage or "{}"))
         return totals
 
+    def recent_run_versions(self, project_id: str, conversation_id: str, limit: int) -> list[tuple]:
+        """Identify changes to recent turns without decoding the task specs or event payloads."""
+        with self._history(project_id) as connection:
+            return [
+                tuple(row)
+                for row in connection.execute(
+                    "SELECT id, status, (SELECT id FROM run_events WHERE run_id = runs.id "
+                    "ORDER BY sequence DESC LIMIT 1) FROM runs WHERE conversation_id = ? "
+                    "ORDER BY rowid DESC LIMIT ?",
+                    (conversation_id, limit),
+                )
+            ]
+
     def conversation_page(
         self, project_id: str, conversation_id: str, *, before: str | None = None, limit: int = 50
     ) -> dict:

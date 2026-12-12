@@ -75,6 +75,56 @@ export function RemoteIndicator() {
   );
 }
 
+function PairedBrowsers({
+  state,
+  busy,
+  change,
+}: {
+  state: State;
+  busy: boolean;
+  change: (action: () => Promise<unknown>) => Promise<void>;
+}) {
+  const workspace = useCoding((s) => s.workspace);
+  return (
+    <NativeSection title="Paired browsers" description={state.origin}>
+      {state.devices.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No paired browsers. Remote access is off.</p>
+      ) : (
+        state.devices.map((d) => (
+          <div key={d.id} className="flex items-center justify-between gap-3 py-2">
+            <div>
+              <strong>{d.name}</strong> · {d.status}
+              <p className="text-xs text-muted-foreground">
+                {d.control ? "Control" : "View only"} ·{" "}
+                {d.chats
+                  .map((id) => workspace?.threads.find((t) => t.id === id)?.title ?? "Unavailable chat")
+                  .join(", ")}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void change(() => remove(d.id))}
+            >
+              Revoke
+            </Button>
+          </div>
+        ))
+      )}
+      {state.devices.length > 1 ? (
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() => void change(() => Promise.all(state.devices.map((d) => remove(d.id))))}
+        >
+          Revoke all browsers
+        </Button>
+      ) : null}
+    </NativeSection>
+  );
+}
+
 export function RemoteSettings() {
   const { state, unavailable } = useRemote();
   const workspace = useCoding((s) => s.workspace);
@@ -110,6 +160,9 @@ export function RemoteSettings() {
       body: JSON.stringify({ name, control, chats }),
     });
     setInvitation(result);
+    setControl(false);
+    setName("");
+    setChats([]);
   }
   return (
     <NativeView>
@@ -131,42 +184,7 @@ export function RemoteSettings() {
         </NativeSection>
       ) : (
         <>
-          <NativeSection title="Paired browsers" description={state.origin}>
-            {state.devices.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No paired browsers. Remote access is off.</p>
-            ) : (
-              state.devices.map((d) => (
-                <div key={d.id} className="flex items-center justify-between gap-3 py-2">
-                  <div>
-                    <strong>{d.name}</strong> · {d.status}
-                    <p className="text-xs text-muted-foreground">
-                      {d.control ? "Control" : "View only"} ·{" "}
-                      {d.chats
-                        .map((id) => workspace?.threads.find((t) => t.id === id)?.title ?? "Unavailable chat")
-                        .join(", ")}
-                    </p>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => void change(() => remove(d.id))}
-                  >
-                    Revoke
-                  </Button>
-                </div>
-              ))
-            )}
-            {state.devices.length > 1 ? (
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => void change(() => Promise.all(state.devices.map((d) => remove(d.id))))}
-              >
-                Revoke all browsers
-              </Button>
-            ) : null}
-          </NativeSection>
+          <PairedBrowsers state={state} busy={busy} change={change} />
           {current ? (
             <NativeSection
               title={state.code ? "Verify your browser" : "Scan with your phone’s camera"}

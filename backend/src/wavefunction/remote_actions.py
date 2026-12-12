@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .coding_workspace import CODING_PROMPT
+from .repository import now_iso
 from .spec_common import ModelSpec
 from .spec_v2 import AgentSpecV2, ToolBinding
 
@@ -21,6 +25,7 @@ class Action(BaseModel):
     text: str = Field(default="", max_length=12000)
     answers: dict[str, str] = Field(default_factory=dict, max_length=30)
     path: str = Field(default="", max_length=4096)
+    revision: str = Field(default="", max_length=64)
 
 
 def capture(ws, thread_id: str) -> dict:
@@ -32,13 +37,17 @@ def capture(ws, thread_id: str) -> dict:
         or thread["worktree_status"] == "deleted"
     ):
         raise ValueError("Unavailable chat")
-    folder = ws.effective_folder(thread)
-    if not folder:
+    folder = ws.checked_folder(ws.effective_folder(thread, resolve=False))
+    if not folder or not Path(folder).is_dir():
         raise ValueError("Choose a folder on the desktop first")
+    grants = [g for g in ws.services.grants() if Path(folder).is_relative_to(g.path)]
+    if not grants:
+        raise ValueError("Folder access removed")
     return {
         "conversation": thread["conversation_id"],
         "folder": folder,
         "mode": thread["mode"],
+        "writable": thread["mode"] == "auto" and any(g.writable for g in grants),
         "project": thread["project_id"],
     }
 
@@ -62,11 +71,25 @@ def listing(ws, device: dict) -> list[dict]:
     return chats
 
 
-def transcript(services, tid: str, scope: dict) -> dict:
+def excerpt(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit] + "\n… [See the rest on the desktop]"
+
+
+def transcript(services, tid: str, scope: dict, previous: str) -> dict:
     repo = services.repository
     owner = services.coding_workspace.agent_id
     summary = repo.conversation_summary(owner, scope["conversation"])
     running = summary["active_run_id"]
+    findings = [
+        {"title": f["title"][:250], "severity": f["severity"], "summary": excerpt(f["summary"], 1500)}
+        for f in services.sensor.findings(tid)
+        if f["status"] == "open"
+    ][-5:]
+    versions = repo.recent_run_versions(owner, scope["conversation"], 6)
+    revision = hashlib.sha256(json.dumps([tid, scope, summary, versions, findings]).encode()).hexdigest()
+    # A queued backlog can push the running task off the last page.
+    if previous == revision and (not running or any(row[0] == running for row in versions)):
+        return {"unchanged": True}
     rows = repo.conversation_page(owner, scope["conversation"], limit=6)["runs"]
     messages = []
     questions = []
@@ -74,7 +97,7 @@ def transcript(services, tid: str, scope: dict) -> dict:
     for row in rows:
         data = row["input"]
         messages.append(
-            {"role": "user", "text": str(data.get("display_text") or data.get("text") or "")[:4000]}
+            {"role": "user", "text": excerpt(str(data.get("display_text") or data.get("text") or ""), 4000)}
         )
         events = repo.list_run_events(
             row["id"],
@@ -100,15 +123,11 @@ def transcript(services, tid: str, scope: dict) -> dict:
                 if kind == "assistant_message" and messages[-1]["role"] == "stream":
                     messages.pop()
                 role = "user" if kind == "steering_requested" else "assistant"
-                messages.append({"role": role, "text": text[:8000]})
+                messages.append({"role": role, "text": excerpt(text, 8000)})
         if row["status"] in ("failed", "cancelled"):
             messages.append({"role": "status", "text": "Task " + row["status"]})
-    findings = [
-        {"title": f["title"][:250], "severity": f["severity"], "summary": f["summary"][:1500]}
-        for f in services.sensor.findings(tid)
-        if f["status"] == "open"
-    ][-5:]
     return {
+        "revision": revision,
         "messages": messages[-16:],
         "run": running,
         "status": summary["status"],
@@ -129,7 +148,8 @@ async def start_task(services, tid: str, scope: dict, text: str) -> None:
     folder = ws.checked_folder(scope["folder"])
     if not folder or thread["conversation_id"] != scope["conversation"]:
         raise ValueError("Chat changed")
-    write = scope["mode"] == "auto"
+    write = scope["writable"]
+    ws.cleanup.touch(folder)
     tools = ["read_file", "search_files", "find_files", "calculator"]
     if write:
         tools += ["edit_file", "write_file"]
@@ -152,6 +172,8 @@ async def start_task(services, tid: str, scope: dict, text: str) -> None:
         local_read_only=not write,
         folder_grants=[{"path": folder, "writable": write}],
     )
+    with ws.db() as db:
+        db.execute("UPDATE coding_threads SET updated_at = ? WHERE id = ?", (now_iso(), tid))
 
 
 async def dispatch(services, device: dict, request: dict[str, Any]) -> dict:
@@ -162,7 +184,7 @@ async def dispatch(services, device: dict, request: dict[str, Any]) -> dict:
         return {"chats": listing(ws, device), "control": device["control"]}
     scope = checked(ws, device, tid)
     if action.op == "chat":
-        return transcript(services, tid, scope)
+        return transcript(services, tid, scope, action.revision)
     if action.op in ("changes", "diff"):
         state = await ws.delivery.execute(tid, action="state")
         paths = [f["path"] for f in state["files"][:100]]
@@ -172,7 +194,7 @@ async def dispatch(services, device: dict, request: dict[str, Any]) -> dict:
             raise ValueError("Unknown path")
         checked(ws, device, tid)
         diff = await ws.delivery.execute(tid, action="diff", path=action.path, combined=True)
-        return {"diff": (diff.get("diff") or diff.get("warning") or "No text changes.")[:50000]}
+        return {"diff": excerpt(diff.get("diff") or diff.get("warning") or "No text changes.", 50000)}
     if not device["control"]:
         raise ValueError("View only")
     async with ws.checkpoints.locks.setdefault(tid, asyncio.Lock()):

@@ -12,6 +12,8 @@ from support import create
 
 
 async def test_threads_isolate_context_folders_models_and_attachments(coding, tmp_path):
+    from wavefunction.remote_actions import capture, dispatch
+
     client, ws, services = coding
     folders = [tmp_path / "one", tmp_path / "two"]
     for folder in folders:
@@ -108,6 +110,24 @@ async def test_threads_isolate_context_folders_models_and_attachments(coding, tm
     # and the other chat is shown nothing.
     assert seen[2][: asked + 2] == seen[0][: asked + 2]
     assert not any(isinstance(m.content, list) for m in seen[3])
+
+    # Share only the second conversation. Even a browser that knows the other
+    # chat ID cannot fetch its messages or the contents of a draft attachment.
+    device = {"chats": {b["id"]: capture(ws, b["id"])}, "control": False}
+    chat = {"op": "chat", "thread": b["id"]}
+    page = await dispatch(services, device, chat)
+    assert "Second finished" in str(page) and "First finished" not in str(page)
+    assert "private.txt" not in str(page)
+    assert await dispatch(services, device, {**chat, "revision": page["revision"]}) == {"unchanged": True}
+    with pytest.raises(KeyError):
+        await dispatch(services, device, {**chat, "thread": a["id"]})
+    with pytest.raises(ValueError, match="View only"):
+        await dispatch(services, device, {**chat, "op": "send", "text": "Edit", "run": second["id"]})
+    # Moving a chat on the desktop must not silently grant another checkout.
+    moved = await client.patch(f"/api/coding/threads/{b['id']}", json={"folder": str(folders[0])})
+    assert moved.is_success
+    with pytest.raises(ValueError, match="Chat changed"):
+        await dispatch(services, device, chat)
 
 
 async def test_private_data_and_relative_folders_rejected(coding):
