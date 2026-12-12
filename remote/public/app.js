@@ -109,7 +109,11 @@ function rpc(message) {
   return new Promise((resolve, reject) => {
     if (!active || settled || socket.readyState !== 1)
       return reject(Error("Connection busy"));
-    settled = resolve;
+    const deadline = setTimeout(() => finish(), 15000);
+    settled = (result) => {
+      clearTimeout(deadline);
+      resolve(result);
+    };
     send(JSON.stringify({ ...message, id: ++sequence }));
   });
 }
@@ -158,6 +162,7 @@ async function passkey(data) {
 }
 async function receive(data) {
   if (!active) return;
+  if (data.closed) return finish();
   if (phase === "proof") {
     const input = (role) => utf8("wavefunction/v1/" + role + "/" + binding);
     if (

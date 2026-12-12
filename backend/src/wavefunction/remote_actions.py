@@ -1,0 +1,200 @@
+"""The complete remote command surface. Never accept a local API path or a task spec."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .coding_workspace import CODING_PROMPT
+from .spec_common import ModelSpec
+from .spec_v2 import AgentSpecV2, ToolBinding
+
+
+class Action(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    op: Literal["list", "chat", "changes", "diff", "send", "steer", "stop", "answer"]
+    thread: str = Field(default="", max_length=100)
+    run: str | None = Field(default=None, max_length=100)
+    sequence: int = 0
+    text: str = Field(default="", max_length=12000)
+    answers: dict[str, str] = Field(default_factory=dict, max_length=30)
+    path: str = Field(default="", max_length=4096)
+
+
+def capture(ws, thread_id: str) -> dict:
+    thread = ws.thread(thread_id)
+    if (
+        thread["archived"]
+        or thread["parent_thread_id"]
+        or thread["mode"] == "full"
+        or thread["worktree_status"] == "deleted"
+    ):
+        raise ValueError("Unavailable chat")
+    folder = ws.effective_folder(thread)
+    if not folder:
+        raise ValueError("Choose a folder on the desktop first")
+    return {
+        "conversation": thread["conversation_id"],
+        "folder": folder,
+        "mode": thread["mode"],
+        "project": thread["project_id"],
+    }
+
+
+def checked(ws, device: dict, thread_id: str) -> dict:
+    scope = device["chats"][thread_id]
+    if capture(ws, thread_id) != scope:
+        raise ValueError("Chat changed")
+    return scope
+
+
+def listing(ws, device: dict) -> list[dict]:
+    chats = []
+    for tid in device["chats"]:
+        try:
+            scope = checked(ws, device, tid)
+            project = ws.project(scope["project"])["name"] if scope["project"] else ""
+            chats.append({"id": tid, "project": project[:80], "title": ws.thread(tid)["title"][:120]})
+        except (ValueError, KeyError):
+            continue
+    return chats
+
+
+def transcript(services, tid: str, scope: dict) -> dict:
+    repo = services.repository
+    owner = services.coding_workspace.agent_id
+    summary = repo.conversation_summary(owner, scope["conversation"])
+    running = summary["active_run_id"]
+    rows = repo.conversation_page(owner, scope["conversation"], limit=6)["runs"]
+    messages = []
+    questions = []
+    remote = False
+    for row in rows:
+        data = row["input"]
+        messages.append(
+            {"role": "user", "text": str(data.get("display_text") or data.get("text") or "")[:4000]}
+        )
+        events = repo.list_run_events(
+            row["id"],
+            limit=60,
+            tail=True,
+            event_types=("steering_requested", "assistant_message", "assistant_delta", "run_questions"),
+        )
+        if running == row["id"]:
+            remote = row["kind"] == "remote"
+        for event in events:
+            payload = event["payload"]
+            kind = event["event_type"]
+            if kind == "run_questions":
+                if running == row["id"] and summary["pause_sequence"] == event["sequence"]:
+                    questions = payload["groups"]
+                continue
+            text = str(payload.get("display_text") or payload.get("text") or "")
+            if kind == "assistant_delta":
+                if messages[-1]["role"] != "stream":
+                    messages.append({"role": "stream", "text": ""})
+                messages[-1]["text"] = (messages[-1]["text"] + text)[-8000:]
+            else:
+                if kind == "assistant_message" and messages[-1]["role"] == "stream":
+                    messages.pop()
+                role = "user" if kind == "steering_requested" else "assistant"
+                messages.append({"role": role, "text": text[:8000]})
+        if row["status"] in ("failed", "cancelled"):
+            messages.append({"role": "status", "text": "Task " + row["status"]})
+    findings = [
+        {"title": f["title"][:250], "severity": f["severity"], "summary": f["summary"][:1500]}
+        for f in services.sensor.findings(tid)
+        if f["status"] == "open"
+    ][-5:]
+    return {
+        "messages": messages[-16:],
+        "run": running,
+        "status": summary["status"],
+        "remote": remote,
+        "latest": summary["last_run_id"],
+        "questions": questions,
+        "sequence": summary["pause_sequence"],
+        "findings": findings,
+        "mode": scope["mode"],
+    }
+
+
+async def start_task(services, tid: str, scope: dict, text: str) -> None:
+    # A remote run never inherits the desktop's connectors, command tools, drafts,
+    # previous helpers, or grants for unrelated folders. Rehydration uses this spec.
+    ws = services.coding_workspace
+    thread = ws.thread(tid)
+    folder = ws.checked_folder(scope["folder"])
+    if not folder or thread["conversation_id"] != scope["conversation"]:
+        raise ValueError("Chat changed")
+    write = scope["mode"] == "auto"
+    tools = ["read_file", "search_files", "find_files", "calculator"]
+    if write:
+        tools += ["edit_file", "write_file"]
+    spec = AgentSpecV2(
+        name="Wavefunction",
+        description="Remote chat",
+        system_prompt=CODING_PROMPT + "\nConversation instructions:\n" + thread["instructions"],
+        model=ModelSpec.model_validate(thread["model"]),
+        working_directory=folder,
+        tools=[ToolBinding(name=name) for name in tools],
+    )
+    await services.runtime.start_run(
+        ws.agent_id,
+        text,
+        spec=spec,
+        kind="remote",
+        conversation_id=scope["conversation"],
+        desktop_copy=tid,
+        queue_if_busy=False,
+        local_read_only=not write,
+        folder_grants=[{"path": folder, "writable": write}],
+    )
+
+
+async def dispatch(services, device: dict, request: dict[str, Any]) -> dict:
+    action = Action.model_validate(request)
+    ws = services.coding_workspace
+    tid = action.thread
+    if action.op == "list":
+        return {"chats": listing(ws, device), "control": device["control"]}
+    scope = checked(ws, device, tid)
+    if action.op == "chat":
+        return transcript(services, tid, scope)
+    if action.op in ("changes", "diff"):
+        state = await ws.delivery.execute(tid, action="state")
+        paths = [f["path"] for f in state["files"][:100]]
+        if action.op == "changes":
+            return {"paths": paths, "total": state["total_files"]}
+        if action.path not in paths:
+            raise ValueError("Unknown path")
+        checked(ws, device, tid)
+        diff = await ws.delivery.execute(tid, action="diff", path=action.path, combined=True)
+        return {"diff": (diff.get("diff") or diff.get("warning") or "No text changes.")[:50000]}
+    if not device["control"]:
+        raise ValueError("View only")
+    async with ws.checkpoints.locks.setdefault(tid, asyncio.Lock()):
+        await ws.checkpoints.recover(tid)
+        scope = checked(ws, device, tid)
+        repo = services.repository
+        summary = repo.conversation_summary(ws.agent_id, scope["conversation"])
+        running = summary["active_run_id"]
+        if action.op == "send":
+            if running or action.run != summary["last_run_id"] or not action.text.strip():
+                raise ValueError("Chat changed")
+            await start_task(services, tid, scope, action.text.strip())
+        elif not running or action.run != running:
+            raise ValueError("Task changed")
+        elif action.op == "stop":
+            await services.runtime.cancel(running)
+        elif repo.get_run(running)["kind"] != "remote":
+            raise ValueError("Continue on the desktop")
+        elif action.op == "steer" and action.text.strip():
+            await services.runtime.steer(running, action.text.strip())
+        elif action.op == "answer":
+            await services.runtime.answer_questions(running, action.answers, action.sequence)
+        else:
+            raise ValueError("Invalid action")
+    return {"accepted": True}

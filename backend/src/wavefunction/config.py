@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     desktop_token: str | None = None
     host: str = "127.0.0.1"
     port: int = 8765
+    remote_origin: str = "https://wavefunction-remote.vercel.app"
+    remote_relay: str = "wss://wavefunction-relay.onrender.com/v1"
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://127.0.0.1:5173", "http://localhost:5173", "tauri://localhost"]
     )

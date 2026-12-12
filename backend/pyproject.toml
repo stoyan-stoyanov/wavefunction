@@ -29,6 +29,11 @@ dependencies = [
   "ripgrep==14.1.0",
   "langchain-anthropic>=1.6.1,<1.8",
   "langchain-google-genai>=4.4.0,<4.5",
+  "pyopenssl>=26.4",
+  "cryptography>=47",
+  "webauthn>=2.7",
+  "websockets>=15",
+  "qrcode>=8.2",
 ]
 
 [project.optional-dependencies]

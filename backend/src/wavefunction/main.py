@@ -50,6 +50,7 @@ from .model_registry import ModelRegistry
 from .models import ModelGateway
 from .ollama_provider import OllamaConnection, discover_models
 from .openrouter import OpenRouterCatalog
+from .remote import Remote, register_remote
 from .repository import INTERRUPTED, Repository
 from .runtime import RuntimeManager, stream_finished
 from .sandbox import GRANTS_SETTING, Grant, holds_app_data, load_grants, scratch_for, self_test
@@ -136,6 +137,7 @@ class Services:
             coding_workspace=self.coding_workspace,
         )
         self.sensor = Sensor(self)
+        self.remote = Remote(self)
 
     def run_event(self, event_type: str, run_id: str) -> None:
         self.task_news.ring(event_type)
@@ -225,6 +227,7 @@ async def lifespan(_: FastAPI):
         asyncio.create_task(optional_setup("computer", discover_computer)),
         asyncio.create_task(optional_setup("model registry", services.model_registry.refresh)),
     ]
+    services.remote.start()
     connector_resume = asyncio.create_task(resume_connector_setups())
     worktree_cleanup = asyncio.create_task(services.coding_workspace.cleanup.run())
     routines = asyncio.create_task(services.coding_workspace.routines.run())
@@ -233,6 +236,7 @@ async def lifespan(_: FastAPI):
     finally:
         # Stop sources of new work before cancelling runs. The manager's cancel path also
         # settles tasks cancelled before their first step and reaps their command processes.
+        await services.remote.close()
         for task in (*discovery, connector_resume, worktree_cleanup, routines):
             task.cancel()
         await asyncio.gather(*discovery, connector_resume, worktree_cleanup, routines, return_exceptions=True)
@@ -306,6 +310,7 @@ Auth = Annotated[None, Depends(authorize)]
 register_computer_control(app, lambda: services, authorize)
 register_image_settings(app, lambda: services, authorize)
 register_theme_routes(app, lambda: themes_folder(services.settings.data_dir), authorize)
+register_remote(app, lambda: services, authorize)
 register_sensor_routes(app, lambda: services, authorize)
 
 

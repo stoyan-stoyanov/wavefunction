@@ -1,3 +1,4 @@
+import { RemoteIndicator } from "@/views/remote-settings";
 import { Sidebar, TitleEditor } from "./sidebar";
 import { Composer } from "./composer";
 import { AttachmentPreviews } from "./attachment-preview";
@@ -1480,6 +1481,7 @@ export function CodingApp() {
       forcedTheme={forcedTheme}
     >
       <Shell />
+      <RemoteIndicator />
       <WindowControls />
     </ThemeProvider>
   );
