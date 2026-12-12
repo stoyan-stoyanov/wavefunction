@@ -545,6 +545,60 @@
             }
           }
         }
+      },
+      "put": {
+        "summary": "Power",
+        "operationId": "power_api_remote_put",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemotePower"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/remote/invite": {
@@ -634,6 +688,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceProfile"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -659,6 +723,69 @@
       }
     },
     "/api/remote/{did}": {
+      "put": {
+        "summary": "Update",
+        "operationId": "update_api_remote__did__put",
+        "parameters": [
+          {
+            "name": "did",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Did"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceProfile"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "summary": "Revoke",
         "operationId": "revoke_api_remote__did__delete",
@@ -9794,6 +9921,52 @@
         ],
         "title": "DefaultModel"
       },
+      "DeviceProfile": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "icon": {
+            "type": "string",
+            "enum": [
+              "phone",
+              "laptop",
+              "desktop",
+              "tablet"
+            ],
+            "title": "Icon"
+          },
+          "color": {
+            "type": "string",
+            "enum": [
+              "blue",
+              "purple",
+              "green",
+              "yellow",
+              "orange",
+              "red",
+              "gray"
+            ],
+            "title": "Color"
+          },
+          "control": {
+            "type": "boolean",
+            "title": "Control"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "icon",
+          "color",
+          "control"
+        ],
+        "title": "DeviceProfile"
+      },
       "DiscoveredSkill": {
         "properties": {
           "name": {
@@ -11375,17 +11548,6 @@
       },
       "Invite": {
         "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 60,
-            "minLength": 1,
-            "title": "Name"
-          },
-          "control": {
-            "type": "boolean",
-            "title": "Control",
-            "default": false
-          },
           "all_chats": {
             "type": "boolean",
             "const": true,
@@ -11394,7 +11556,6 @@
         },
         "type": "object",
         "required": [
-          "name",
           "all_chats"
         ],
         "title": "Invite"
@@ -12699,6 +12860,40 @@
             "type": "string",
             "title": "Name"
           },
+          "icon": {
+            "type": "string",
+            "enum": [
+              "phone",
+              "laptop",
+              "desktop",
+              "tablet"
+            ],
+            "title": "Icon"
+          },
+          "color": {
+            "type": "string",
+            "enum": [
+              "blue",
+              "purple",
+              "green",
+              "yellow",
+              "orange",
+              "red",
+              "gray"
+            ],
+            "title": "Color"
+          },
+          "last_connected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Connected"
+          },
           "control": {
             "type": "boolean",
             "title": "Control"
@@ -12732,6 +12927,9 @@
         "required": [
           "id",
           "name",
+          "icon",
+          "color",
+          "last_connected",
           "control",
           "temporary",
           "all_chats",
@@ -12758,11 +12956,28 @@
         ],
         "title": "RemoteInvitation"
       },
+      "RemotePower": {
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "active"
+        ],
+        "title": "RemotePower"
+      },
       "RemoteState": {
         "properties": {
           "enabled": {
             "type": "boolean",
             "title": "Enabled"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
           },
           "origin": {
             "type": "string",
@@ -12816,6 +13031,7 @@
         "type": "object",
         "required": [
           "enabled",
+          "active",
           "origin",
           "devices",
           "pending",

@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { LoaderCircle, QrCode, Smartphone } from "lucide-react";
+import { LoaderCircle, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { NativeSection, NativeView, ViewHeading } from "@/components/native-view";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { useCoding } from "@/coding/store";
+import { DeviceFields, DeviceIcon, DeviceRow } from "./remote-device";
 import { request } from "@/lib/transport";
 import type { Schemas } from "@/lib/types";
 
@@ -25,9 +25,9 @@ function useRemote() {
         .then((next) => {
           if (disposed || fetchId !== serial) return;
           setState(next);
-          if (!next.pending) setInvitation(undefined);
+          setInvitation((prev) => (prev?.id === next.pending ? prev : undefined));
           setUnavailable(false);
-          if (next.pending || next.devices.length)
+          if (next.active && (next.pending || next.devices.length))
             timer = window.setTimeout(refresh, next.pending ? 1000 : 5000);
         })
         .catch(() => {
@@ -53,7 +53,6 @@ function useRemote() {
 
 async function remove(id: string) {
   await request("/api/remote/" + id, { method: "DELETE" });
-  window.dispatchEvent(new Event(changed));
 }
 
 export function RemoteIndicator() {
@@ -67,11 +66,16 @@ export function RemoteIndicator() {
     >
       {connected.map((device) => (
         <div key={device.id} className="flex items-center gap-2">
-          <Smartphone className="size-4" /> Remote · {device.name}
+          <DeviceIcon device={device} small />
+          <span className="max-w-48 truncate">Remote · {device.name}</span>
           <Button
             size="xs"
             variant="outline"
-            onClick={() => void remove(device.id).catch(() => toast.error("Could not revoke device"))}
+            onClick={() =>
+              void remove(device.id)
+                .then(() => window.dispatchEvent(new Event(changed)))
+                .catch(() => toast.error("Could not revoke device"))
+            }
           >
             Revoke
           </Button>
@@ -81,145 +85,107 @@ export function RemoteIndicator() {
   );
 }
 
-type Actions = {
-  state: State;
-  busy: boolean;
-  change: (action: () => Promise<unknown>) => Promise<void>;
-};
+type Profile = Schemas["DeviceProfile"];
 
-function Devices({ state, busy, change }: Actions) {
-  const workspace = useCoding((s) => s.workspace);
-  if (!state.devices.length) return null;
-  return (
-    <NativeSection title="Paired devices">
-      {state.devices.map((d) => (
-        <div key={d.id} className="flex items-center gap-3 py-2">
-          <Smartphone className="size-5 shrink-0 text-muted-foreground" />
-          <div className="min-w-0 flex-1">
-            <div className="text-sm font-medium">
-              {d.name} · {d.temporary ? "One-time connection" : d.status}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {d.control ? "Control" : "View only"} ·{" "}
-              {d.all_chats
-                ? "All projects and chats"
-                : d.chats
-                    .map((id) => workspace?.threads.find((t) => t.id === id)?.title ?? "Unavailable chat")
-                    .join(", ")}
-            </p>
-          </div>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void change(() => remove(d.id))}>
-            {d.temporary ? "Disconnect" : "Revoke"}
-          </Button>
-        </div>
-      ))}
-      {state.devices.length > 1 && (
-        <Button
-          variant="outline"
-          disabled={busy}
-          onClick={() => void change(() => Promise.all(state.devices.map((d) => remove(d.id))))}
-        >
-          Revoke all devices
-        </Button>
-      )}
-    </NativeSection>
-  );
-}
-
-function PairDevice({
-  state,
-  busy,
-  invite,
-}: {
-  state: State;
-  busy: boolean;
-  invite: (payload: Schemas["Invite"]) => void;
-}) {
-  const [control, setControl] = useState(false);
-  if (state.devices.length >= 8) return <p className="text-sm">Remove a device before pairing another.</p>;
-  function submit() {
-    let number = 1;
-    while (state.devices.some((d) => d.name === `Device ${number}`)) number++;
-    invite({ name: `Device ${number}`, control, all_chats: true });
-  }
-  return (
-    <NativeSection
-      className="pt-0"
-      title="Pair a device"
-      description="Scan a QR code to access all your projects and chats, including new ones."
-    >
-      <div className="flex items-center justify-between gap-4 rounded-xl border px-4 py-3">
-        <div>
-          <label htmlFor="remote-control" className="cursor-pointer text-sm font-medium">
-            Allow control
-          </label>
-          <p className="text-xs leading-5 text-muted-foreground">
-            {control
-              ? "Send messages, stop tasks and edit files in Code mode."
-              : "View only. Read chats and review file changes."}
-          </p>
-        </div>
-        <Switch id="remote-control" disabled={busy} checked={control} onCheckedChange={setControl} />
-      </div>
-      <Button className="mt-4" disabled={busy} onClick={submit}>
-        <QrCode />
-        Show QR code
-      </Button>
-    </NativeSection>
-  );
+function defaultProfile(devices: State["devices"]): Profile {
+  let name = "My phone";
+  let number = 2;
+  while (devices.some((d) => d.name === name)) name = "My phone " + number++;
+  return { name, icon: "phone", color: "blue", control: false };
 }
 
 function Pairing({
   state,
   invitation,
-  cancel,
+  creating,
   busy,
-  change,
-}: Actions & {
+  cancel,
+  confirm,
+}: {
+  state: State;
   invitation?: Schemas["RemoteInvitation"];
+  creating: boolean;
+  busy: boolean;
   cancel: () => void;
+  confirm: (id: string, profile: Profile) => void;
 }) {
+  const [profile, setProfile] = useState(() => defaultProfile(state.devices));
   const id = state.pending;
-  if (!id) return null;
   return (
-    <section className="flex flex-col items-center gap-4 text-center">
-      {state.code ? (
-        <>
-          <h3 className="text-base font-semibold">Does this code match your device?</h3>
-          <p className="select-all font-mono text-4xl font-semibold tracking-widest">{state.code}</p>
-          <p className="text-sm text-muted-foreground">
-            {state.remember
-              ? "This device can reconnect with its passkey."
-              : "This connection ends when you close the page."}
-          </p>
-          <Button
-            disabled={busy}
-            onClick={() => void change(() => request("/api/remote/" + id + "/confirm", { method: "POST" }))}
-          >
-            Codes match
-          </Button>
-        </>
-      ) : invitation?.id === id ? (
-        <>
-          <h3 className="text-base font-semibold">Scan with your phone’s camera</h3>
-          <img className="rounded-xl" src={invitation.qr} width={256} height={256} alt="Pairing QR code" />
-          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            {state.ready ? (
-              "Choose Connect once on your phone to skip passkey setup."
-            ) : (
-              <>
-                <LoaderCircle className="size-4 animate-spin" />
-                Connecting… You can scan now.
-              </>
-            )}
-          </p>
-        </>
-      ) : (
-        <p className="text-sm">Cancel and start again to get a new QR code.</p>
-      )}
-      <Button variant="ghost" disabled={busy} onClick={cancel}>
-        Cancel pairing
+    <section
+      id="pair-device"
+      aria-label="Pair a device"
+      className="@container relative mt-3 rounded-2xl border bg-card p-5"
+    >
+      <Button
+        className="absolute top-2 right-2"
+        size="icon-sm"
+        variant="ghost"
+        aria-label="Cancel pairing"
+        disabled={busy}
+        onClick={cancel}
+      >
+        <X />
       </Button>
+      <div className="grid items-center gap-6 @lg:grid-cols-[minmax(0,1fr)_minmax(14rem,1fr)]">
+        <DeviceFields profile={profile} onChange={setProfile} />
+        <div className="flex min-w-0 flex-col items-center justify-center gap-3 text-center @lg:min-h-64">
+          {id && state.code ? (
+            <>
+              <h3 className="text-sm font-medium">Does this code match your device?</h3>
+              <p className="select-all font-mono text-3xl font-semibold tracking-widest">{state.code}</p>
+              <p className="max-w-56 text-xs leading-5 text-muted-foreground">
+                {state.remember
+                  ? "This device can reconnect with its passkey."
+                  : "This connection ends when you close the page."}
+              </p>
+              <Button disabled={busy || !profile.name.trim()} onClick={() => confirm(id, profile)}>
+                Codes match
+              </Button>
+              {!profile.name.trim() && (
+                <p role="alert" className="text-xs text-destructive">
+                  Enter a device name.
+                </p>
+              )}
+            </>
+          ) : id && invitation?.id === id ? (
+            <>
+              <img
+                className="rounded-xl border"
+                src={invitation.qr}
+                width={216}
+                height={216}
+                alt="Pairing QR code"
+              />
+              <div>
+                <h3 className="text-sm font-medium">Scan to pair</h3>
+                <p
+                  role="status"
+                  className="mt-1 flex min-h-5 items-center justify-center gap-1.5 text-xs text-muted-foreground"
+                >
+                  {state.ready ? (
+                    "Use your phone’s camera."
+                  ) : (
+                    <>
+                      <LoaderCircle className="size-3.5 animate-spin" />
+                      Connecting… You can scan now.
+                    </>
+                  )}
+                </p>
+              </div>
+            </>
+          ) : creating ? (
+            <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+              <LoaderCircle className="size-4 animate-spin" />
+              Preparing QR code…
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Close this panel and add a device again for a new QR code.
+            </p>
+          )}
+        </div>
+      </div>
     </section>
   );
 }
@@ -239,16 +205,23 @@ export function RemoteSettings() {
       setBusy(false);
     }
   }
-  function invite(payload: Schemas["Invite"]) {
+  function invite() {
     setCreating(true);
     void change(async () => {
       const result = await request<Schemas["RemoteInvitation"]>("/api/remote/invite", {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ all_chats: true } satisfies Schemas["Invite"]),
       });
       showInvitation(result);
     }).finally(() => setCreating(false));
   }
+  const pairing = Boolean(state?.pending || creating);
+  const cancel = () => {
+    if (state?.pending) {
+      const id = state.pending;
+      void change(() => remove(id));
+    }
+  };
   return (
     <NativeView>
       <ViewHeading title="Remote Control" />
@@ -257,35 +230,88 @@ export function RemoteSettings() {
       ) : !state ? (
         <p>Loading…</p>
       ) : !state.enabled ? (
-        <NativeSection
-          title="Pairing unavailable"
-          description="Open the Wavefunction desktop app to pair a device."
-        >
-          <span />
-        </NativeSection>
+        <p className="text-sm text-muted-foreground">Open the Wavefunction desktop app to pair a device.</p>
       ) : (
         <>
-          {state.pending ? (
-            <Pairing
-              state={state}
-              invitation={invitation}
-              busy={busy}
-              change={change}
-              cancel={() =>
-                void change(async () => {
-                  if (state.pending) await remove(state.pending);
-                })
+          <div className="flex items-center justify-between gap-4 rounded-xl border bg-card px-4 py-3">
+            <div>
+              <label htmlFor="remote-power" className="cursor-pointer text-sm font-medium">
+                Remote Control
+              </label>
+              <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                Access Wavefunction from anywhere.
+              </p>
+            </div>
+            <Switch
+              id="remote-power"
+              checked={state.active}
+              disabled={busy}
+              onCheckedChange={(active) =>
+                void change(() => request("/api/remote", { method: "PUT", body: JSON.stringify({ active }) }))
               }
             />
-          ) : creating ? (
-            <p role="status" className="flex items-center gap-2 text-sm">
-              <LoaderCircle className="size-4 animate-spin" />
-              Preparing QR code…
-            </p>
-          ) : (
+          </div>
+          {state.active && (
             <>
-              <PairDevice state={state} busy={busy} invite={invite} />
-              <Devices state={state} busy={busy} change={change} />
+              {state.devices.length > 0 && (
+                <NativeSection title="Paired devices">
+                  <div className="divide-y rounded-xl border bg-card">
+                    {state.devices.map((device) => (
+                      <DeviceRow
+                        key={device.id}
+                        device={device}
+                        busy={busy}
+                        remove={() => void change(() => remove(device.id))}
+                        update={(profile, done) =>
+                          void change(async () => {
+                            await request("/api/remote/" + device.id, {
+                              method: "PUT",
+                              body: JSON.stringify(profile),
+                            });
+                            done();
+                          })
+                        }
+                      />
+                    ))}
+                  </div>
+                </NativeSection>
+              )}
+              <div className="mt-5">
+                {state.devices.length >= 8 ? (
+                  <p className="text-sm text-muted-foreground">Remove a device before pairing another.</p>
+                ) : (
+                  <Button
+                    aria-expanded={pairing}
+                    aria-controls={pairing ? "pair-device" : undefined}
+                    disabled={busy}
+                    onClick={pairing ? cancel : invite}
+                  >
+                    <Plus />
+                    Add a device
+                  </Button>
+                )}
+                {pairing && (
+                  <Pairing
+                    state={state}
+                    invitation={invitation}
+                    creating={creating}
+                    busy={busy}
+                    cancel={cancel}
+                    confirm={(id, profile) =>
+                      void change(() =>
+                        request("/api/remote/" + id + "/confirm", {
+                          method: "POST",
+                          body: JSON.stringify(profile),
+                        }),
+                      )
+                    }
+                  />
+                )}
+                <p className="mt-3 text-xs leading-5 text-muted-foreground">
+                  New devices can access all projects and chats. Keep this computer awake and Wavefunction
+                  open.
+                </p>
+              </div>
             </>
           )}
         </>

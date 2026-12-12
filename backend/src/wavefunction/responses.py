@@ -1099,9 +1099,16 @@ class SensorState(TypedDict):
     reviewed_at: str | None
 
 
+DeviceIcon = Literal["phone", "laptop", "desktop", "tablet"]
+DeviceColor = Literal["blue", "purple", "green", "yellow", "orange", "red", "gray"]
+
+
 class RemoteDevice(TypedDict):
     id: str
     name: str
+    icon: DeviceIcon
+    color: DeviceColor
+    last_connected: str | None
     control: bool
     temporary: bool
     all_chats: bool
@@ -1111,6 +1118,7 @@ class RemoteDevice(TypedDict):
 
 class RemoteState(TypedDict):
     enabled: bool
+    active: bool
     origin: str
     devices: list[RemoteDevice]
     pending: str | None

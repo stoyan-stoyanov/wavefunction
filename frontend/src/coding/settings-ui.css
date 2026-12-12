@@ -35,6 +35,13 @@
 .coding-settings-main {
   min-height: 0;
 }
+/* Radix places the portal in viewport pixels. The browser fixture also zooms the document. */
+[data-radix-popper-content-wrapper]:has(> .remote-device-menu) {
+  zoom: calc(1 / var(--css-zoom, 1));
+}
+.remote-device-menu {
+  zoom: var(--css-zoom, 1);
+}
 .coding-settings-content {
   flex: 1;
   min-width: 0;

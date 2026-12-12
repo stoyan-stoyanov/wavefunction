@@ -169,7 +169,8 @@ export interface paths {
         };
         /** State */
         get: operations["state_api_remote_get"];
-        put?: never;
+        /** Power */
+        put: operations["power_api_remote_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -219,7 +220,8 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /** Update */
+        put: operations["update_api_remote__did__put"];
         post?: never;
         /** Revoke */
         delete: operations["revoke_api_remote__did__delete"];
@@ -2738,6 +2740,23 @@ export interface components {
         DefaultModel: {
             model: components["schemas"]["ModelChoice"];
         };
+        /** DeviceProfile */
+        DeviceProfile: {
+            /** Name */
+            name: string;
+            /**
+             * Icon
+             * @enum {string}
+             */
+            icon: "phone" | "laptop" | "desktop" | "tablet";
+            /**
+             * Color
+             * @enum {string}
+             */
+            color: "blue" | "purple" | "green" | "yellow" | "orange" | "red" | "gray";
+            /** Control */
+            control: boolean;
+        };
         /** DiscoveredSkill */
         DiscoveredSkill: {
             /** Name */
@@ -3286,13 +3305,6 @@ export interface components {
         };
         /** Invite */
         Invite: {
-            /** Name */
-            name: string;
-            /**
-             * Control
-             * @default false
-             */
-            control: boolean;
             /**
              * All Chats
              * @constant
@@ -3773,6 +3785,18 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /**
+             * Icon
+             * @enum {string}
+             */
+            icon: "phone" | "laptop" | "desktop" | "tablet";
+            /**
+             * Color
+             * @enum {string}
+             */
+            color: "blue" | "purple" | "green" | "yellow" | "orange" | "red" | "gray";
+            /** Last Connected */
+            last_connected: string | null;
             /** Control */
             control: boolean;
             /** Temporary */
@@ -3794,10 +3818,17 @@ export interface components {
             /** Qr */
             qr: string;
         };
+        /** RemotePower */
+        RemotePower: {
+            /** Active */
+            active: boolean;
+        };
         /** RemoteState */
         RemoteState: {
             /** Enabled */
             enabled: boolean;
+            /** Active */
+            active: boolean;
             /** Origin */
             origin: string;
             /** Devices */
@@ -5165,6 +5196,41 @@ export interface operations {
             };
         };
     };
+    power_api_remote_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemotePower"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     invite_api_remote_invite_post: {
         parameters: {
             query?: never;
@@ -5211,7 +5277,48 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceProfile"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_api_remote__did__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                did: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceProfile"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

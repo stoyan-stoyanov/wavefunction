@@ -99,7 +99,7 @@ function resetTimer() {
 }
 function finish(
   title = "Disconnected",
-  body = "Check that Wavefunction is open and your browser is still paired.",
+  body = "Check that Wavefunction is open and Remote Control is on.",
 ) {
   if (!active) return;
   active = false;
@@ -155,7 +155,7 @@ async function passkey(data) {
           rp: { id: location.hostname, name: "Wavefunction Remote" },
           user: {
             id: crypto.getRandomValues(new Uint8Array(32)),
-            name: "Paired browser",
+            name: "Paired device",
             displayName: "Wavefunction Remote",
           },
           authenticatorSelection: {
@@ -207,20 +207,16 @@ function chooseAccess(data) {
     gate(
       "Pair this device",
       "Choose how you want to connect.",
-      button(
-        "Connect once",
-        () => {
-          if (phase !== "choose") return;
-          phase = "compare";
-          once = true;
-          send(JSON.stringify({ once: true }));
-          gate("Connecting…", "Look for a matching code on your computer.");
-        },
-        "primary",
-      ),
-      node("small", "No passkey. Closing this page ends the session."),
-      button("Remember this device", authenticate),
+      button("Remember this device", authenticate, "primary"),
       node("small", "Create a passkey to reconnect later without scanning."),
+      button("Connect once", () => {
+        if (phase !== "choose") return;
+        phase = "compare";
+        once = true;
+        send(JSON.stringify({ once: true }));
+        gate("Connecting…", "Look for a matching code on your computer.");
+      }),
+      node("small", "No passkey. Closing this page ends the session."),
     );
   } else {
     // Desktops built before one-time access still require a passkey.
@@ -336,8 +332,8 @@ async function connect() {
       finish(
         "Couldn’t connect",
         pair
-          ? "Show a new QR code on your computer and scan it again."
-          : "Check that Wavefunction is open and try again.",
+          ? "Click Add a device on your computer and scan the new code."
+          : "Check that Wavefunction is open and Remote Control is on.",
       ),
     deadline - Date.now(),
   );
@@ -348,24 +344,37 @@ async function connect() {
     );
     socket = ws;
     ws.binaryType = "arraybuffer";
-    ws.onopen = () => ws.send("join " + device.route);
-    let joined = false;
+    let joined = false,
+      waiting;
+    function retry() {
+      // Proxies can delay a missing-listener close when the desktop is
+      // reopening its route after Lock. Only retry before a peer is matched.
+      ws.onclose = ws.onmessage = null;
+      ws.close();
+      status.textContent = "Waiting for your computer…";
+      setTimeout(join, delay);
+      delay = Math.min(delay * 2, 3000);
+    }
+    ws.onopen = () => {
+      ws.send("join " + device.route);
+      waiting = setTimeout(() => {
+        if (active && !joined && Date.now() < deadline) retry();
+      }, 3000);
+    };
     ws.onclose = (event) => {
+      clearTimeout(waiting);
       if (!active) return;
       if (
         !joined &&
         (event.code === 4404 || event.code === 1006) &&
         Date.now() < deadline
-      ) {
-        status.textContent = "Waiting for your computer…";
-        setTimeout(join, delay);
-        delay = Math.min(delay * 2, 3000);
-        return;
-      }
+      )
+        return retry();
       clearTimeout(timeout);
       if (phase !== "saving") finish();
     };
     ws.onmessage = (event) => {
+      clearTimeout(waiting);
       if (event.data !== "connected") return finish();
       joined = true;
       clearTimeout(timeout);
@@ -405,7 +414,7 @@ async function boot() {
   const steps = node("ol");
   for (const text of [
     "Open Wavefunction on your computer and go to Settings → Remote Control.",
-    "Click Show QR code to share all your projects and chats.",
+    "Turn on Remote Control and click Add a device.",
     "Scan with your phone, choose Connect once or Remember this device, then confirm the matching code on your computer.",
   ])
     steps.append(node("li", text));

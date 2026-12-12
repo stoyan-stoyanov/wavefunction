@@ -143,7 +143,7 @@ export async function workspace(main, rpc, active) {
         document.documentElement.scrollHeight - window.scrollY - innerHeight <
           100;
       current = data;
-      control = allowed && !data.view_only;
+      control = (data.control ?? allowed) && !data.view_only;
       showChanges.hidden = Boolean(data.view_only);
       status.textContent = [
         data.mode === "plan"

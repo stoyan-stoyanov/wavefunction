@@ -4,18 +4,24 @@ Remote Control pairs one browser profile with a running Wavefunction desktop. Th
 
 ## Pair a device
 
-1. Open **Settings → Remote Control**. Each new pairing shares **all projects and chats**, including future and archived chats. Devices paired with an earlier preview retain their original selections until you revoke and pair again.
-2. Leave **Allow control** off to view messages, visible Open Bot Police findings and Git changes. Turn it on to send messages and control tasks. Check for sensitive content across the entire workspace before sharing.
-3. Click **Show QR code** and scan with your phone. The code appears while the service connects and expires after two minutes. Keep it private.
-4. Choose **Connect once** for a single live session without a passkey, or **Remember this device** to create a passkey for later access.
-5. Compare the six digits on both screens and the requested access type. Click **Codes match** on the desktop only if they match. Your projects open automatically. A single chat opens directly when it is the only item.
-6. **Disconnect** or close the page to end a one-time session. For a remembered device, use **Lock** when finished and return to the [test client](https://wavefunction-remote.vercel.app) in the same browser profile to unlock. **Revoke** on the desktop stops future access. It cannot erase information already seen or stop tasks already started. **Forget this desktop** removes the local browser pairing only.
+1. Turn on **Settings → Remote Control** and click **Add a device**. Each new pairing shares **all projects and chats**, including future and archived chats. Devices paired with an earlier preview retain their original selections until you remove them and pair again.
+2. Scan the QR code with your phone. You can change the suggested name, icon and color without changing the code. Each invitation is private and expires after two minutes.
+3. On your phone, choose **Remember this device** to create a passkey for later access, or **Connect once** for a single session without a passkey.
+4. On your computer, leave **Allow control** off to view messages, visible Open Bot Police findings and Git changes. Turn it on to send messages and control tasks.
+5. Check the access type and compare the six digits on both screens. Click **Codes match** on the desktop only if they match. Your projects open automatically. A single chat opens directly when it is the only item.
+
+## Reconnect and manage devices
+
+- **Disconnect** or close the page to end a one-time session. For a remembered device, use **Lock** when finished. Return to the [test client](https://wavefunction-remote.vercel.app) in the same browser profile and unlock with your passkey.
+- Click **Add a device** again for a separate QR code. Use the **•••** menu beside a paired device to rename it, change its appearance, manage permissions or remove it.
+- Turning **Remote Control** off disconnects everyone and cancels any pending invitation. Turn it back on to let remembered devices reconnect without scanning. The switch setting survives a desktop restart.
+- **Remove device** or **Revoke** on the desktop stops future access. It cannot erase information already seen or stop tasks already started. **Forget this desktop** removes the local browser pairing only.
 
 Full Access chats, helpers, archived chats and chats without an available granted folder allow viewing messages only. File changes in eligible chats cover the entire checkout. Projects and chats are listed on connection and when you refresh the project list.
 
 Control permits sending messages, stopping the current task and steering or answering questions on tasks started remotely. The desktop runs them with the chat's model and existing history. Normal model-provider usage and costs apply. Remote tasks have a restricted set of file tools. Code mode allows edits within the folder's existing permissions. Plan mode permits inspection. Commands, external connectors, computer control, helper creation and permission approvals stay on the desktop. Review edits before executing code.
 
-The remote view shows up to 16 recent messages from the latest six turns, plus an active task when needed, and up to 100 changed paths. Refresh after reconnecting before repeating an action. If a chat changes folder, project or mode, refresh it before sending a new request. Each desktop supports up to eight paired browsers, each with one active session. The browser locks after five minutes without interaction. Inactive connections can close earlier, and a session lasts at most 30 minutes. The [free Render service](https://render.com/docs/free#spinning-down-on-idle) can take time to wake up.
+The remote view shows up to 16 recent messages from the latest six turns, plus an active task when needed, and up to 100 changed paths. Refresh after reconnecting before repeating an action. If a chat changes folder, project or mode, refresh it before sending a new request. Each desktop supports up to eight paired devices, each with one active session. The browser locks after five minutes without interaction. Inactive connections can close earlier, and a session lasts at most 30 minutes. The [free Render service](https://render.com/docs/free#spinning-down-on-idle) can take time to wake up.
 
 ## Trust and protocol
 

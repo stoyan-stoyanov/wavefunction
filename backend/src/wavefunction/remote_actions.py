@@ -111,7 +111,7 @@ def excerpt(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "\n… [See the rest on the desktop]"
 
 
-def transcript(services, tid: str, scope: dict, previous: str) -> dict:
+def transcript(services, tid: str, scope: dict, previous: str, control: bool) -> dict:
     repo = services.repository
     owner = services.coding_workspace.agent_id
     summary = repo.conversation_summary(owner, scope["conversation"])
@@ -122,7 +122,9 @@ def transcript(services, tid: str, scope: dict, previous: str) -> dict:
         if f["status"] == "open"
     ][-5:]
     versions = repo.recent_run_versions(owner, scope["conversation"], 6)
-    revision = hashlib.sha256(json.dumps([tid, scope, summary, versions, findings]).encode()).hexdigest()
+    revision = hashlib.sha256(
+        json.dumps([tid, scope, summary, versions, findings, control]).encode()
+    ).hexdigest()
     # A queued backlog can push the running task off the last page.
     if previous == revision and (not running or any(row[0] == running for row in versions)):
         return {"unchanged": True}
@@ -165,6 +167,7 @@ def transcript(services, tid: str, scope: dict, previous: str) -> dict:
     return {
         "revision": revision,
         "scope": scope_id(tid, scope),
+        "control": control,
         "view_only": not scope["folder"],
         "messages": messages[-16:],
         "run": running,
@@ -222,7 +225,7 @@ async def dispatch(services, device: dict, request: dict[str, Any]) -> dict:
         return {**listing(ws, device, action.offset), "control": device["control"]}
     scope = checked(ws, device, tid)
     if action.op == "chat":
-        return transcript(services, tid, scope, action.revision)
+        return transcript(services, tid, scope, action.revision, device["control"])
     if not scope["folder"]:
         raise ValueError("View only")
     if device.get("all_chats") and action.scope != scope_id(tid, scope):
@@ -242,6 +245,8 @@ async def dispatch(services, device: dict, request: dict[str, Any]) -> dict:
         raise ValueError("View only")
     async with ws.checkpoints.locks.setdefault(tid, asyncio.Lock()):
         await ws.checkpoints.recover(tid)
+        if not device["control"]:
+            raise ValueError("View only")
         if checked(ws, device, tid) != scope:
             raise ValueError("Chat changed")
         repo = services.repository

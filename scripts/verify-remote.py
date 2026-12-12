@@ -2,6 +2,7 @@
 
 import base64
 import io
+import json
 import os
 import re
 import secrets
@@ -54,14 +55,21 @@ def click(page, name):
 
 
 def scan(desktop, phone, *, control):
+    click(desktop, "Add a device")
+    qr = desktop.get_by_alt_text("Pairing QR code")
+    qr.wait_for(timeout=5000)
+    src = qr.get_attribute("src")
+    name = desktop.get_by_role("textbox", name="Device name")
+    assert name.input_value()
     switch = desktop.get_by_role("switch", name="Allow control")
     assert not switch.is_checked()
     if control:
+        name.fill("Travel tablet")
+        click(desktop, "tablet")
+        click(desktop, "purple")
         switch.click()
-    click(desktop, "Show QR code")
-    qr = desktop.get_by_alt_text("Pairing QR code")
-    qr.wait_for(timeout=5000)
-    image = Image.open(io.BytesIO(base64.b64decode(qr.get_attribute("src").split(",")[1])))
+    assert qr.get_attribute("src") == src
+    image = Image.open(io.BytesIO(base64.b64decode(src.split(",")[1])))
     phone.goto(zxingcpp.read_barcode(image).text)
     phone.get_by_role("button", name="Connect once").wait_for(timeout=95000)
     assert "#" not in phone.url
@@ -72,11 +80,17 @@ def confirm(desktop, phone):
     assert re.fullmatch("[0-9]{6}", code)
     desktop.get_by_text(code, exact=True).wait_for()
     click(desktop, "Codes match")
+    desktop.get_by_text("Paired devices", exact=True).wait_for()
     phone.get_by_role("heading", name="Projects").wait_for()
     phone.get_by_role("heading", name="Sandbox project").wait_for()
     phone.get_by_role("heading", name="Second project").wait_for()
     phone.get_by_role("button", name="Second project chat").wait_for()
     click(phone, "Welcome to Wavefunction")
+
+
+def manage(desktop, device, item):
+    click(desktop, "Manage " + device)
+    desktop.get_by_role("menuitem", name=item, exact=True).click()
 
 
 def check(browser, ui, token, folder):
@@ -88,13 +102,28 @@ def check(browser, ui, token, folder):
     desktop.goto(ui)
     click(desktop, "Settings")
     desktop.get_by_text("Remote Control", exact=True).first.click()
+    power = desktop.get_by_role("switch", name="Remote Control", exact=True)
+    assert not power.is_checked()
+    power.click()
+    add = desktop.get_by_role("button", name="Add a device")
+    add.wait_for()
+    qr = desktop.get_by_alt_text("Pairing QR code")
+    assert not qr.count()
+    add.click()
+    qr.wait_for()
+    power.click()
+    add.wait_for(state="hidden")
+    power.click()
+    add.wait_for()
+    assert not qr.count()
+    records = folder.parent / "app-data" / "remote-pairings.json"
     guest = browser.new_page(viewport={"width": 390, "height": 844})
     scan(desktop, guest, control=False)
     click(guest, "Connect once")
     confirm(desktop, guest)
     guest.get_by_text("View only", exact=False).wait_for()
     assert not guest.get_by_role("textbox", name="Message").is_visible()
-    assert not (folder.parent / "app-data" / "remote-pairings.json").exists()
+    assert json.loads(records.read_text())["devices"] == {}
     click(guest, "Disconnect")
     guest.reload()
     guest.get_by_role("heading", name="Pair a device").wait_for()
@@ -120,6 +149,54 @@ def check(browser, ui, token, folder):
     click(phone, "Remember this device")
     confirm(desktop, phone)
     phone.get_by_role("textbox", name="Message").wait_for()
+    manage(desktop, "Travel tablet", "Change icon and color")
+    for choice in ("tablet", "purple"):
+        assert desktop.get_by_role("button", name=choice, exact=True).get_attribute("aria-pressed") == "true"
+    click(desktop, "laptop")
+    click(desktop, "green")
+    click(desktop, "Save")
+    manage(desktop, "Travel tablet", "Rename")
+    desktop.get_by_role("textbox", name="Device name").fill("Work laptop")
+    click(desktop, "Save")
+    for allowed in (False, True):
+        manage(desktop, "Work laptop", "Manage permissions")
+        desktop.get_by_role("switch", name="Allow control").click()
+        click(desktop, "Save")
+        desktop.get_by_text("Save", exact=True).wait_for(state="hidden")
+        click(phone, "Refresh")
+        phone.get_by_role("textbox", name="Message").wait_for(state="visible" if allowed else "hidden")
+    add.click()
+    qr.wait_for()
+    desktop.get_by_text("Work laptop", exact=True).wait_for()
+    click(desktop, "Cancel pairing")
+    qr.wait_for(state="hidden")
+    scan(desktop, guest, control=False)
+    click(guest, "Connect once")
+    confirm(desktop, guest)
+    guest.get_by_text("View only", exact=False).wait_for()
+    manage(desktop, "My phone", "Rename")
+    desktop.get_by_role("textbox", name="Device name").fill("Guest")
+    click(desktop, "Save")
+    desktop.get_by_text("Guest", exact=True).wait_for()
+    assert phone.get_by_role("textbox", name="Message").is_visible()
+    power.click()
+    add.wait_for(state="hidden")
+    guest.get_by_text("Disconnected", exact=True).wait_for(timeout=6000)
+    phone.get_by_text("Disconnected", exact=True).wait_for(timeout=6000)
+    saved = json.loads(records.read_text())
+    assert not saved["active"]
+    (device,) = saved["devices"].values()
+    assert (device["name"], device["icon"], device["color"]) == ("Work laptop", "laptop", "green")
+    assert device["control"] and device["last_connected"]
+    power.click()
+    desktop.get_by_text("Work laptop", exact=True).wait_for()
+    assert not qr.count()
+    phone.reload()
+    click(phone, "Unlock")
+    phone.get_by_role("heading", name="Projects").wait_for()
+    print("Changed permissions live, disconnected both devices and resumed only the saved one.", flush=True)
+    click(phone, "Welcome to Wavefunction")
+    phone.get_by_role("textbox", name="Message").wait_for()
     click(phone, "‹ Projects")
     phone.get_by_role("heading", name="Projects").wait_for()
     click(phone, "Lock")
@@ -142,7 +219,7 @@ def check(browser, ui, token, folder):
     click(phone, "app.py")
     phone.locator("pre:visible").filter(has_text="{name[1:]}").wait_for()
     print("Answered a task question, edited the synthetic file and saw its Git diff.", flush=True)
-    click(desktop, "Revoke")
+    manage(desktop, "Work laptop", "Remove device")
     phone.get_by_text("Disconnected", exact=True).wait_for(timeout=6000)
     assert "{name[1:]}" not in phone.locator("body").inner_text()
     print("Revoked the open connection and cleared the browser.")

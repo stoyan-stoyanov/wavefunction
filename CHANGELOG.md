@@ -6,7 +6,7 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 ### Added
 
-- Experimental [Remote Control](docs/REMOTE_CONTROL.md) lets you pair a device in Settings and see all projects and chats without an account. Connect once or save a passkey for later. Turn on **Allow control** to send messages, answer questions and stop tasks.
+- Experimental [Remote Control](docs/REMOTE_CONTROL.md) lets you see all projects and chats without an account. Turn it on in Settings and choose **Add a device**. Connect once or save a passkey for later. Manage each device’s permissions or pause access for everyone without losing saved devices.
 
 ## 0.7.1 - 2026-12-11
 
