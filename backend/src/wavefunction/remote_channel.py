@@ -54,16 +54,14 @@ def context(keys: dict) -> SSL.Context:
     ctx = SSL.Context(SSL.TLS_SERVER_METHOD)
     ctx.set_min_proto_version(SSL.TLS1_3_VERSION)
     ctx.set_max_proto_version(SSL.TLS1_3_VERSION)
-    # Keep the TLS 1.3 bounds above. Explicit exclusions also make the
-    # protocol policy visible to analyzers that only model set_options.
-    ctx.set_options(
-        SSL.OP_NO_TICKET
-        | SSL.OP_NO_SSLv2
-        | SSL.OP_NO_SSLv3
-        | SSL.OP_NO_TLSv1
-        | SSL.OP_NO_TLSv1_1
-        | SSL.OP_NO_TLSv1_2
-    )
+    # The version bounds enforce TLS 1.3. CodeQL also checks individual
+    # exclusions in set_options, which accumulates these flags.
+    ctx.set_options(SSL.OP_NO_SSLv2)
+    ctx.set_options(SSL.OP_NO_SSLv3)
+    ctx.set_options(SSL.OP_NO_TLSv1)
+    ctx.set_options(SSL.OP_NO_TLSv1_1)
+    ctx.set_options(SSL.OP_NO_TLSv1_2)
+    ctx.set_options(SSL.OP_NO_TICKET)
     ctx.set_session_cache_mode(SSL.SESS_CACHE_OFF)
     ctx.set_tls13_ciphersuites(b"TLS_AES_256_GCM_SHA384")
     ctx.use_certificate(x509.load_der_x509_certificate(decode(keys["cert"])))
