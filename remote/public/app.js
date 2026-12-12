@@ -186,7 +186,7 @@ function checkConnection() {
   }
   if (phase !== "chat") return;
   if (socket.readyState !== WebSocket.OPEN) return recover();
-  if (guestUntil && !settled && Date.now() - lastExchange >= 3500) {
+  if (!settled && Date.now() - lastExchange >= (guestUntil ? 3500 : 25000)) {
     ping = rpc({ op: "ping" }).finally(() => {
       ping = null;
     });
@@ -317,7 +317,9 @@ function openChats() {
       capture: true,
     });
   resetTimer();
-  if (guestUntil) heartbeat = setInterval(checkConnection, 4000);
+  // Projects and Changes do not poll. Stay within the desktop read timeout
+  // (12 s for a guest, 120 s for a saved device) without extending idle time.
+  heartbeat = setInterval(checkConnection, guestUntil ? 4000 : 30000);
   ui = workspace(main, rpc, once, exit);
 }
 

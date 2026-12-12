@@ -182,12 +182,14 @@ def transcript(services, tid: str, scope: dict, previous: str, control: bool) ->
                 "assistant_message",
                 "assistant_delta",
                 "run_questions",
+                "questions_answered",
                 "summarization_finished",
                 "summarization_failed",
             ),
         )
         if running == row["id"]:
             remote = row["kind"] == "remote" and can_continue(repo.get_run(running), scope)
+        titles = {}
         for event in events:
             payload = event["payload"]
             kind = event["event_type"]
@@ -197,8 +199,22 @@ def transcript(services, tid: str, scope: dict, previous: str, control: bool) ->
                 )
                 continue
             if kind == "run_questions":
+                titles[event["sequence"]] = {
+                    f"{group['id']}:{q['id']}": q["title"]
+                    for group in payload["groups"]
+                    for q in group["questions"]
+                }
                 if running == row["id"] and summary["pause_sequence"] == event["sequence"]:
                     questions = payload["groups"]
+                continue
+            if kind == "questions_answered":
+                # Composer replies already have their own steering event.
+                if answers := payload.get("answers"):
+                    labels = titles.get(payload["sequence"], {})
+                    text = "\n\n".join(
+                        f"{labels.get(key, 'Answer')}\n{value}" for key, value in answers.items()
+                    )
+                    messages.append({"role": "user", "text": excerpt(text, 8000)})
                 continue
             text = str(payload.get("display_text") or payload.get("text") or "")
             if kind == "assistant_delta":

@@ -329,9 +329,15 @@ def check(browser, ui, token, folder):
     power.click()
     desktop.get_by_text("Work laptop", exact=True).wait_for()
     assert not qr.count()
-    phone.reload()
+    phone.clock.install()
+    with phone.expect_websocket() as connection:
+        phone.reload()
     click(phone, "Unlock")
     phone.get_by_role("heading", name="Projects").wait_for()
+    # No transcript poll runs on Projects. A remembered browser must still
+    # contact the desktop before the transport's two-minute read timeout.
+    with connection.value.expect_event("framesent", timeout=5000):
+        phone.clock.fast_forward(65000)
     print("Changed permissions live, disconnected both devices and resumed only the saved one.", flush=True)
     click(phone, "Welcome to Wavefunction")
     phone.get_by_role("button", name="Message Wavefunction").wait_for()
@@ -351,6 +357,7 @@ def check(browser, ui, token, folder):
     phone.get_by_label(re.compile("The app starts")).fill("Stop here for now")
     click(phone, "Send answers")
     phone.get_by_text("continued with your answer", exact=False).wait_for()
+    phone.get_by_role("group", name="Your message").filter(has_text="Stop here for now").wait_for()
     click(phone, "Message Wavefunction")
     message.fill("fixture: sensor")
     click(phone, "Send")
