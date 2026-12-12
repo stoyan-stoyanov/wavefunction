@@ -84,7 +84,7 @@ function Pairing({
     <section
       id="pair-device"
       aria-label="Pair a device"
-      className="@container relative mt-3 rounded-2xl border bg-card p-5"
+      className="@container relative mt-3 rounded-2xl bg-card p-5"
     >
       <Button
         className="absolute top-2 right-2"
@@ -201,7 +201,7 @@ export function RemoteSettings() {
         <p className="text-sm text-muted-foreground">Open the Wavefunction desktop app to pair a device.</p>
       ) : (
         <>
-          <div className="flex items-center justify-between gap-4 rounded-xl border bg-card px-4 py-3">
+          <div className="flex items-center justify-between gap-4 rounded-xl bg-card px-4 py-3">
             <div>
               <label htmlFor="remote-power" className="cursor-pointer text-sm font-medium">
                 Remote Control
@@ -224,7 +224,7 @@ export function RemoteSettings() {
           </div>
           {state.devices.length > 0 && (
             <NativeSection title="Paired devices">
-              <div className="divide-y rounded-xl border bg-card">
+              <div className="divide-y rounded-xl bg-card">
                 {state.devices.map((device) => (
                   <DeviceRow
                     key={device.id}

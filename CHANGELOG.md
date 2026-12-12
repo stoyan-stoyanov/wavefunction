@@ -4,6 +4,12 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 ## Unreleased
 
+## 0.8.1 - 2026-12-12
+
+### Fixed
+
+- Remote Control could disconnect immediately after scanning the QR code on a Mac. Pairing now uses the trusted certificates bundled with Wavefunction. The Remote Control cards also match the borderless style of other Settings pages. ([#110](https://github.com/stoyan-stoyanov/wavefunction/pull/110))
+
 ## 0.8.0 - 2026-12-12
 
 ### Added

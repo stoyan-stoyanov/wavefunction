@@ -63,6 +63,16 @@ About the real-model check:
 4. Review the draft. Quit Wavefunction, open the draft's DMG and run the app from the disk image, so the installed copy stays on the previous version for step 5. Use it for a few minutes: send a message, attach a document, and check that **Settings › About** shows the new version. Quit it. Wait for `attach-linux` if you want the Linux files in the release: it replaces `latest.json`, so publishing before it finishes can leave the published release without one for a moment. Then publish it.
 5. Open your installed copy, still the previous version. Shortly after launch, it should offer the update in **Settings › About**, with this release's notes, and install it. No local check can cover this step.
 
+### Verify Remote Control in the draft
+
+Before publishing, mount the draft DMG and run this from the repo root with the mounted app’s engine. Adjust the volume path if needed.
+
+```sh
+uv run --no-sync --project backend --with playwright --with zxing-cpp python scripts/verify-remote.py --backend "/Volumes/Wavefunction/Wavefunction.app/Contents/Resources/backend/wavefunction-backend"
+```
+
+This uses a temporary data folder and a simulated camera in an isolated Chrome profile. It pairs through the production relay, checks the matching code and opens Projects. The packaged engine can have different TLS roots from the development interpreter.
+
 ## The changelog
 
 [CHANGELOG.md](../CHANGELOG.md) is written for people who use the app, not for reviewers. A pull request that changes what users see or can do adds one line under `## Unreleased`, in the group that fits (`Added`, `Changed`, `Fixed`, `Removed` or `Security`), ending with a link to the pull request. Say what changed for the user, not what changed in the code. Tests, refactors, CI, docs, dependency updates and website changes get no line.
