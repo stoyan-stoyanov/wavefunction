@@ -429,6 +429,10 @@ async function boot() {
   );
 }
 window.addEventListener("pagehide", () => finish());
+// A scanner can reuse the open tab. A fragment change alone won't run boot again.
+window.addEventListener("hashchange", () => {
+  if (location.hash.startsWith("#pair=")) location.reload();
+});
 boot().catch(() =>
   finish(
     "Couldn’t open Remote",
