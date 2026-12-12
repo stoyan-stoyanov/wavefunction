@@ -11,16 +11,22 @@ export function relay(origin) {
     res.writeHead(404).end();
   });
   const sockets = new WebSocketServer({
-    noServer: true, maxPayload: 32768, perMessageDeflate: false,
+    noServer: true,
+    maxPayload: 32768,
+    perMessageDeflate: false,
   });
   server.on("upgrade", (req, socket, head) => {
-    if (req.url !== "/v1" || sockets.clients.size >= 512 ||
-        (req.headers.origin !== undefined && req.headers.origin !== origin)) {
+    if (
+      req.url !== "/v1" ||
+      sockets.clients.size >= 512 ||
+      (req.headers.origin !== undefined && req.headers.origin !== origin)
+    ) {
       return socket.destroy();
     }
     sockets.handleUpgrade(req, socket, head, (ws) => {
       let route, peer;
-      let budget = 1024 * 1024, last = Date.now();
+      let budget = 1024 * 1024,
+        last = Date.now();
       let alive = true;
       const deadline = setTimeout(() => ws.terminate(), 8000);
       const ping = setInterval(() => {
@@ -28,7 +34,9 @@ export function relay(origin) {
         alive = false;
         ws.ping();
       }, 30000);
-      ws.on("pong", () => { alive = true; });
+      ws.on("pong", () => {
+        alive = true;
+      });
       ws.on("error", () => ws.terminate());
       ws.once("close", () => {
         clearTimeout(deadline);
@@ -40,10 +48,19 @@ export function relay(origin) {
         if (ws.readyState !== WebSocket.OPEN) return;
         if (peer) {
           const now = Date.now();
-          budget = Math.min(1024 * 1024, budget + (now - last) * 256) - data.length - 256;
+          budget =
+            Math.min(1024 * 1024, budget + (now - last) * 256) -
+            data.length -
+            256;
           last = now;
-          if (!binary || !data.length || budget < 0 || peer.readyState !== WebSocket.OPEN ||
-              peer.bufferedAmount > 512 * 1024) return ws.close(1008);
+          if (
+            !binary ||
+            !data.length ||
+            budget < 0 ||
+            peer.readyState !== WebSocket.OPEN ||
+            peer.bufferedAmount > 512 * 1024
+          )
+            return ws.close(1008);
           return peer.send(data, { binary: true });
         }
         if (route || binary || data.length > 80) return ws.close(1008);
@@ -54,10 +71,16 @@ export function relay(origin) {
           // A browser only gets the hash. Knowing a route cannot reserve it.
           route = createHash("sha256").update(parts[2]).digest("hex");
           if (waiting.has(route)) return ws.close(4409);
-          waiting.set(route, { ws, connect(other) { peer = other; } });
+          waiting.set(route, {
+            ws,
+            connect(other) {
+              peer = other;
+            },
+          });
           return ws.send("ready");
         }
-        if (parts[1] !== "join" || req.headers.origin !== origin) return ws.close(1008);
+        if (parts[1] !== "join" || req.headers.origin !== origin)
+          return ws.close(1008);
         const owner = waiting.get(parts[2]);
         if (owner?.ws.readyState !== WebSocket.OPEN) return ws.close(4404);
         waiting.delete(parts[2]);
@@ -73,6 +96,10 @@ export function relay(origin) {
 
 if (pathToFileURL(process.argv[1]).href === import.meta.url) {
   const origin = new URL(process.env.REMOTE_ORIGIN);
-  if (origin.protocol !== "https:" && origin.hostname !== "localhost") throw Error("HTTPS required");
-  relay(origin.origin).listen(Number(process.env.PORT || 10000), process.env.HOST || "0.0.0.0");
+  if (origin.protocol !== "https:" && origin.hostname !== "localhost")
+    throw Error("HTTPS required");
+  relay(origin.origin).listen(
+    Number(process.env.PORT || 10000),
+    process.env.HOST || "0.0.0.0",
+  );
 }

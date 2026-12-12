@@ -9,9 +9,12 @@ test("only a matching browser gets the stream and reconnects require a fresh lis
   const origin = "https://browser.example";
   const server = relay(origin).listen(0, "127.0.0.1");
   const sockets = [];
-  t.after(() => { for (const ws of sockets) ws.terminate(); server.close(); });
+  t.after(() => {
+    for (const ws of sockets) ws.terminate();
+    server.close();
+  });
   await once(server, "listening");
-  const url = 'ws://127.0.0.1:' + server.address().port + '/v1';
+  const url = "ws://127.0.0.1:" + server.address().port + "/v1";
   function client(options) {
     const ws = new WebSocket(url, options);
     sockets.push(ws);
@@ -30,7 +33,10 @@ test("only a matching browser gets the stream and reconnects require a fresh lis
   assert.equal((await once(other, "close"))[0], 4404);
   const browser = client({ origin });
   await once(browser, "open");
-  const joined = Promise.all([once(desktop, "message"), once(browser, "message")]);
+  const joined = Promise.all([
+    once(desktop, "message"),
+    once(browser, "message"),
+  ]);
   browser.send("join " + route);
   await joined;
   const payload = randomBytes(16384);

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="relay" content="RELAY_ENDPOINT" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self' RELAY_ENDPOINT; base-uri 'none'; form-action 'none'"
+    />
+    <title>Wavefunction Remote</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/wasm_exec.js"></script>
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <img width="26" height="26" src="/mark.svg" alt="" />Wavefunction
+      <span>Remote</span><button hidden id="lock">Lock</button>
+    </header>
+    <main id="main"><p role="status">Opening Remote…</p></main>
+    <noscript>Enable JavaScript to connect to your desktop.</noscript>
+  </body>
+</html>

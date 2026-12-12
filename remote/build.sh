@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+if [ "${VERCEL:-}" = 1 ]; then
+  build=$(mktemp -d)
+  curl -fsSL https://go.dev/dl/go1.27.5.linux-amd64.tar.gz -o "$build/go.tgz"
+  echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  $build/go.tgz" | sha256sum -c -
+  tar xzf "$build/go.tgz" -C "$build"
+  export PATH="$build/go/bin:$PATH" GOROOT="$build/go"
+fi
+mkdir -p dist
+cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/
+cp "$(go env GOROOT)/LICENSE" dist/go-license.txt
+GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o dist/channel.wasm channel/main.go
+cp public/* dist/
+node --input-type=module <<'JS'
+import {readFileSync, writeFileSync} from "node:fs";
+const url = new URL(process.env.WAVEFUNCTION_REMOTE_RELAY);
+if (url.pathname !== '/v1' || url.username || url.password || url.search || url.hash ||
+    (url.protocol !== 'wss:' && !(url.protocol === 'ws:' && url.hostname === 'localhost' && !process.env.VERCEL))) {
+  throw new Error('Set WAVEFUNCTION_REMOTE_RELAY to the secure relay URL ending in /v1');
+}
+const file = "dist/index.html";
+writeFileSync(file,readFileSync(file,"utf8").replaceAll("RELAY_ENDPOINT",url.href));
+JS
