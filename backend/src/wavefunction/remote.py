@@ -244,6 +244,8 @@ class Remote:
                 "id", None
             ) != sequence:
                 return
+            if request == {"op": "disconnect"}:
+                return
             try:
                 result = await dispatch(self.services, device, request)
             except (KeyError, ValueError, RuntimeError, OSError):

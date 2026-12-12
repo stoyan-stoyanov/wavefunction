@@ -104,7 +104,12 @@ function finish(
   if (!active) return;
   active = false;
   clearTimeout(timer);
-  socket?.close();
+  // Clear the screen immediately. Give the encrypted close notice time to
+  // reach the desktop even when the proxy delays WebSocket close frames.
+  if (phase === "chat" && socket?.readyState === WebSocket.OPEN) {
+    send(JSON.stringify({ op: "disconnect", id: ++sequence }));
+    setTimeout(() => socket.close(), 1500);
+  } else socket?.close();
   lock.hidden = true;
   if (settled) settled({ error: "Disconnected" });
   gate(title, body, button("Return to Remote", reload, "primary"));
@@ -247,8 +252,11 @@ function openChats() {
 }
 
 async function receive(data) {
+  if (data.closed) {
+    socket.close();
+    return finish();
+  }
   if (!active) return;
-  if (data.closed) return finish();
   if (phase === "proof") {
     const input = (role) => utf8("wavefunction/v1/" + role + "/" + binding);
     if (
