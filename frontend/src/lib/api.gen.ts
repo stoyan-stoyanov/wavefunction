@@ -3293,8 +3293,11 @@ export interface components {
              * @default false
              */
             control: boolean;
-            /** Chats */
-            chats: string[];
+            /**
+             * All Chats
+             * @constant
+             */
+            all_chats: true;
         };
         /** LinkPreview */
         LinkPreview: {
@@ -3772,6 +3775,10 @@ export interface components {
             name: string;
             /** Control */
             control: boolean;
+            /** Temporary */
+            temporary: boolean;
+            /** All Chats */
+            all_chats: boolean;
             /** Chats */
             chats: string[];
             /**
@@ -3799,6 +3806,8 @@ export interface components {
             pending: string | null;
             /** Code */
             code: string | null;
+            /** Remember */
+            remember: boolean | null;
             /** Ready */
             ready: boolean;
         };

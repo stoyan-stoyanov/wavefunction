@@ -11386,20 +11386,16 @@
             "title": "Control",
             "default": false
           },
-          "chats": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "maxItems": 30,
-            "minItems": 1,
-            "title": "Chats"
+          "all_chats": {
+            "type": "boolean",
+            "const": true,
+            "title": "All Chats"
           }
         },
         "type": "object",
         "required": [
           "name",
-          "chats"
+          "all_chats"
         ],
         "title": "Invite"
       },
@@ -12707,6 +12703,14 @@
             "type": "boolean",
             "title": "Control"
           },
+          "temporary": {
+            "type": "boolean",
+            "title": "Temporary"
+          },
+          "all_chats": {
+            "type": "boolean",
+            "title": "All Chats"
+          },
           "chats": {
             "items": {
               "type": "string"
@@ -12729,6 +12733,8 @@
           "id",
           "name",
           "control",
+          "temporary",
+          "all_chats",
           "chats",
           "status"
         ],
@@ -12791,6 +12797,17 @@
             ],
             "title": "Code"
           },
+          "remember": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remember"
+          },
           "ready": {
             "type": "boolean",
             "title": "Ready"
@@ -12803,6 +12820,7 @@
           "devices",
           "pending",
           "code",
+          "remember",
           "ready"
         ],
         "title": "RemoteState"

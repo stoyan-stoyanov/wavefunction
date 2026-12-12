@@ -26,6 +26,8 @@ class Action(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict, max_length=30)
     path: str = Field(default="", max_length=4096)
     revision: str = Field(default="", max_length=64)
+    scope: str = Field(default="", max_length=64)
+    offset: int = Field(default=0, ge=0, le=2**31 - 1)
 
 
 def capture(ws, thread_id: str) -> dict:
@@ -53,13 +55,47 @@ def capture(ws, thread_id: str) -> dict:
 
 
 def checked(ws, device: dict, thread_id: str) -> dict:
+    if device.get("all_chats"):
+        try:
+            return capture(ws, thread_id)
+        except (ValueError, OSError):
+            # Every chat can be read. A missing or ineligible checkout never
+            # grants tools, task control or Git access.
+            thread = ws.thread(thread_id)
+            return {"conversation": thread["conversation_id"], "mode": thread["mode"], "folder": None}
+    # Older pairings remain limited to their original chats and folders.
     scope = device["chats"][thread_id]
     if capture(ws, thread_id) != scope:
         raise ValueError("Chat changed")
     return scope
 
 
-def listing(ws, device: dict) -> list[dict]:
+def scope_id(tid: str, scope: dict) -> str:
+    return hashlib.sha256(json.dumps([tid, scope], sort_keys=True).encode()).hexdigest()
+
+
+def listing(ws, device: dict, offset: int) -> dict:
+    if device.get("all_chats"):
+        # Page lightweight sidebar fields only. Include empty projects and
+        # avoid probing every chat's folder or reading any history here.
+        page = 200
+        with ws.db() as db:
+            projects = db.execute(
+                "SELECT id, substr(name,1,100) AS name FROM coding_projects "
+                "ORDER BY position, created_at, id LIMIT ? OFFSET ?",
+                (page + 1, offset),
+            ).fetchall()
+            rows = db.execute(
+                "SELECT id, substr(title,1,120) AS title, project_id, archived, "
+                "parent_thread_id IS NOT NULL AS helper FROM coding_threads "
+                "ORDER BY pinned DESC, updated_at DESC, id LIMIT ? OFFSET ?",
+                (page + 1, offset),
+            ).fetchall()
+        return {
+            "projects": [dict(p) for p in projects[:page]],
+            "chats": [dict(row) for row in rows[:page]],
+            "next": offset + page if max(len(rows), len(projects)) > page else None,
+        }
     chats = []
     for tid in device["chats"]:
         try:
@@ -68,7 +104,7 @@ def listing(ws, device: dict) -> list[dict]:
             chats.append({"id": tid, "project": project[:80], "title": ws.thread(tid)["title"][:120]})
         except (ValueError, KeyError):
             continue
-    return chats
+    return {"chats": chats}
 
 
 def excerpt(text: str, limit: int) -> str:
@@ -128,6 +164,8 @@ def transcript(services, tid: str, scope: dict, previous: str) -> dict:
             messages.append({"role": "status", "text": "Task " + row["status"]})
     return {
         "revision": revision,
+        "scope": scope_id(tid, scope),
+        "view_only": not scope["folder"],
         "messages": messages[-16:],
         "run": running,
         "status": summary["status"],
@@ -181,10 +219,14 @@ async def dispatch(services, device: dict, request: dict[str, Any]) -> dict:
     ws = services.coding_workspace
     tid = action.thread
     if action.op == "list":
-        return {"chats": listing(ws, device), "control": device["control"]}
+        return {**listing(ws, device, action.offset), "control": device["control"]}
     scope = checked(ws, device, tid)
     if action.op == "chat":
         return transcript(services, tid, scope, action.revision)
+    if not scope["folder"]:
+        raise ValueError("View only")
+    if device.get("all_chats") and action.scope != scope_id(tid, scope):
+        raise ValueError("Chat changed")
     if action.op in ("changes", "diff"):
         state = await ws.delivery.execute(tid, action="state")
         paths = [f["path"] for f in state["files"][:100]]
@@ -192,14 +234,16 @@ async def dispatch(services, device: dict, request: dict[str, Any]) -> dict:
             return {"paths": paths, "total": state["total_files"]}
         if action.path not in paths:
             raise ValueError("Unknown path")
-        checked(ws, device, tid)
+        if checked(ws, device, tid) != scope:
+            raise ValueError("Chat changed")
         diff = await ws.delivery.execute(tid, action="diff", path=action.path, combined=True)
         return {"diff": excerpt(diff.get("diff") or diff.get("warning") or "No text changes.", 50000)}
     if not device["control"]:
         raise ValueError("View only")
     async with ws.checkpoints.locks.setdefault(tid, asyncio.Lock()):
         await ws.checkpoints.recover(tid)
-        scope = checked(ws, device, tid)
+        if checked(ws, device, tid) != scope:
+            raise ValueError("Chat changed")
         repo = services.repository
         summary = repo.conversation_summary(ws.agent_id, scope["conversation"])
         running = summary["active_run_id"]

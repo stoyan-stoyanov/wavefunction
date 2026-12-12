@@ -32,6 +32,8 @@ let socket,
   settled,
   sequence = 0;
 let active = true;
+let once = false;
+let saved = false;
 
 export function node(tag, text, css) {
   const el = document.createElement(tag);
@@ -88,7 +90,10 @@ function store(value) {
 function resetTimer() {
   clearTimeout(timer);
   timer = setTimeout(
-    () => finish("Remote locked", "Unlock again to continue."),
+    () =>
+      once
+        ? finish("Disconnected", "Scan a new code to connect again.")
+        : finish("Remote locked", "Unlock again to continue."),
     300000,
   );
 }
@@ -103,6 +108,7 @@ function finish(
   lock.hidden = true;
   if (settled) settled({ error: "Disconnected" });
   gate(title, body, button("Return to Remote", reload, "primary"));
+  if (saved) main.append(forgetButton());
 }
 
 function rpc(message) {
@@ -160,6 +166,86 @@ async function passkey(data) {
       });
   if (active) send(JSON.stringify({ credential: pass.toJSON() }));
 }
+function forgetButton() {
+  return button("Forget this desktop", async () => {
+    if (confirm("Forget this pairing? You’ll need to scan a new code.")) {
+      await store(null);
+      reload();
+    }
+  });
+}
+
+function chooseAccess(data) {
+  phase = "choose";
+  const authenticate = () => {
+    if (phase !== "choose") return;
+    if (pair && saved && !confirm("Replace the saved desktop on this device?"))
+      return;
+    phase = pair ? "compare" : "unlock";
+    passkey(data).catch(() => {
+      if (!active) return;
+      chooseAccess(data);
+      main.append(
+        node("small", "Passkey unavailable or cancelled. You can try again."),
+      );
+    });
+    gate("Waiting for your passkey…", "Follow the prompt on this device.");
+  };
+  if (!pair) {
+    gate(
+      "Unlock Wavefunction",
+      "Use your passkey to open your chats.",
+      button("Unlock", authenticate, "primary"),
+      forgetButton(),
+    );
+  } else if (data.once) {
+    gate(
+      "Pair this device",
+      "Choose how you want to connect.",
+      button(
+        "Connect once",
+        () => {
+          if (phase !== "choose") return;
+          phase = "compare";
+          once = true;
+          send(JSON.stringify({ once: true }));
+          gate("Connecting…", "Look for a matching code on your computer.");
+        },
+        "primary",
+      ),
+      node("small", "No passkey. Closing this page ends the session."),
+      button("Remember this device", authenticate),
+      node("small", "Create a passkey to reconnect later without scanning."),
+    );
+  } else {
+    // Desktops built before one-time access still require a passkey.
+    gate(
+      "Pair this device",
+      "This desktop version requires a passkey to reconnect.",
+      button("Create passkey", authenticate, "primary"),
+    );
+  }
+}
+
+function openChats() {
+  if (!active) return;
+  phase = "chat";
+  main.className = "";
+  lock.hidden = false;
+  lock.textContent = once ? "Disconnect" : "Lock";
+  lock.onclick = () =>
+    finish(
+      once ? "Disconnected" : "Remote locked",
+      once
+        ? "Scan a new code to connect again."
+        : "Your tasks can keep running on the desktop.",
+    );
+  for (const event of ["pointerdown", "keydown", "scroll"])
+    window.addEventListener(event, resetTimer, { passive: true });
+  resetTimer();
+  workspace(main, rpc, () => active).catch(() => finish());
+}
+
 async function receive(data) {
   if (!active) return;
   if (data.closed) return finish();
@@ -184,58 +270,38 @@ async function receive(data) {
     data.challenge &&
     Boolean(data.credential) !== Boolean(pair)
   ) {
-    phase = pair ? "compare" : "unlock";
-    const btn = button(
-      pair ? "Create passkey" : "Unlock",
-      () => {
-        btn.disabled = true;
-        passkey(data).catch(() =>
-          finish(
-            "Unlock cancelled",
-            "Allow your browser to use a passkey and try again.",
-          ),
-        );
-      },
-      "primary",
-    );
-    gate(
-      pair ? "Pair this browser" : "Unlock Wavefunction",
-      pair
-        ? "Use a passkey to verify your identity when you connect. No Wavefunction account is needed."
-        : "Verify your identity to open the chats you shared.",
-      btn,
-    );
+    chooseAccess(data);
   } else if (phase === "compare" && data.compare) {
     phase = "pairing";
     gate(
       "Check this code",
-      "Confirm only if Wavefunction shows the same code on your computer.",
+      "If the numbers match, click Codes match on your computer.",
       node("p", data.compare, "output"),
     );
-  } else if (phase === "pairing" && data.paired) {
+  } else if (phase === "pairing" && once && data.unlocked && !data.paired) {
+    openChats();
+  } else if (phase === "pairing" && !once && data.paired) {
     phase = "saving";
     await store({
       route: data.paired,
       pin: device.pin,
       key: await importKey(data.secret),
     });
-    active = false;
-    socket.close();
-    gate(
-      "Browser paired",
-      "Bookmark this page to return from anywhere. Keep Wavefunction running on your computer.",
-      button("Connect", reload, "primary"),
-    );
+    saved = true;
+    if (data.unlocked) {
+      if (socket.readyState !== WebSocket.OPEN) return finish();
+      openChats();
+    } else {
+      active = false;
+      socket.close();
+      gate(
+        "Device paired",
+        "Use your passkey to open your chats.",
+        button("Continue", reload, "primary"),
+      );
+    }
   } else if (phase === "unlock" && data.unlocked) {
-    phase = "chat";
-    main.className = "";
-    lock.hidden = false;
-    lock.onclick = () =>
-      finish("Remote locked", "Your tasks can keep running on the desktop.");
-    for (const event of ["pointerdown", "keydown", "scroll"])
-      window.addEventListener(event, resetTimer, { passive: true });
-    resetTimer();
-    workspace(main, rpc, () => active).catch(() => finish());
+    openChats();
   } else if (phase === "chat" && settled) {
     const done = settled;
     settled = null;
@@ -243,84 +309,101 @@ async function receive(data) {
   } else throw Error();
 }
 async function connect() {
-  gate("Connecting…", "Opening an encrypted connection to your computer.");
+  const status = node("p", "Connecting to your computer…", "connecting");
+  status.setAttribute("role", "status");
+  gate("Opening Wavefunction", "Keep the desktop app open.", status);
   const go = new Go();
   const wasm = await WebAssembly.instantiateStreaming(
     fetch("/channel.wasm"),
     go.importObject,
   );
+  if (!active) return;
   go.run(wasm.instance);
-  socket = new WebSocket(document.querySelector('meta[name="relay"]').content);
-  socket.binaryType = "arraybuffer";
-  socket.onopen = () => socket.send("join " + device.route);
-  socket.onclose = () => {
-    if (phase !== "saving") finish();
-  };
-  socket.onmessage = (event) => {
-    if (event.data !== "connected") return finish();
-    window.startChannel(
-      device.pin,
-      socket,
-      (write, hash) => {
-        send = write;
-        binding = hash;
-        phase = "proof";
-      },
-      (msg) => {
-        receive(JSON.parse(msg)).catch(() =>
-          finish("Verification failed", "Check your pairing on the desktop."),
-        );
-      },
+  // The QR is available before a cold relay has registered the listener.
+  // Retry the rendezvous only. Never replay an authenticated action.
+  const deadline = Date.now() + (pair ? 95000 : 12000);
+  let delay = 500;
+  const timeout = setTimeout(
+    () =>
+      finish(
+        "Couldn’t connect",
+        pair
+          ? "Show a new QR code on your computer and scan it again."
+          : "Check that Wavefunction is open and try again.",
+      ),
+    deadline - Date.now(),
+  );
+  function join() {
+    if (!active) return;
+    const ws = new WebSocket(
+      document.querySelector('meta[name="relay"]').content,
     );
-  };
+    socket = ws;
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => ws.send("join " + device.route);
+    let joined = false;
+    ws.onclose = (event) => {
+      if (!active) return;
+      if (
+        !joined &&
+        (event.code === 4404 || event.code === 1006) &&
+        Date.now() < deadline
+      ) {
+        status.textContent = "Waiting for your computer…";
+        setTimeout(join, delay);
+        delay = Math.min(delay * 2, 3000);
+        return;
+      }
+      clearTimeout(timeout);
+      if (phase !== "saving") finish();
+    };
+    ws.onmessage = (event) => {
+      if (event.data !== "connected") return finish();
+      joined = true;
+      clearTimeout(timeout);
+      window.startChannel(
+        device.pin,
+        ws,
+        (write, hash) => {
+          send = write;
+          binding = hash;
+          phase = "proof";
+        },
+        (msg) => {
+          receive(JSON.parse(msg)).catch(() =>
+            finish("Verification failed", "Check your pairing on the desktop."),
+          );
+        },
+      );
+    };
+  }
+  join();
 }
+
 async function boot() {
-  const stored = await store();
   if (invitation && !pair)
     return finish("Invalid invitation", "Scan a new QR code on the desktop.");
+  // Storage is optional when connecting just once.
+  const stored = pair ? await store().catch(() => null) : await store();
+  saved = Boolean(stored);
   if (pair) {
     device = { route: pair[1], pin: pair[2], key: await importKey(pair[3]) };
-    if (stored)
-      return gate(
-        "Replace pairing?",
-        "Pairing replaces this browser’s saved connection. You can revoke the previous device on its desktop.",
-        button(
-          "Continue pairing",
-          () => connect().catch(() => finish()),
-          "primary",
-        ),
-        button("Cancel", reload),
-      );
     return connect();
   }
   if (stored) {
     device = stored;
-    return gate(
-      "Your desktop is paired",
-      "Connect to view your shared chats and check on work in progress.",
-      button(
-        "Connect to Wavefunction",
-        () => connect().catch(() => finish()),
-        "primary",
-      ),
-      button("Forget this desktop", async () => {
-        if (confirm("Forget this pairing? You’ll need to scan a new code.")) {
-          await store(null);
-          reload();
-        }
-      }),
-    );
+    return connect();
   }
   const steps = node("ol");
   for (const text of [
     "Open Wavefunction on your computer and go to Settings → Remote Control.",
-    "Select the chats to share and choose Pair browser.",
-    "Scan the QR code with your phone’s camera, then confirm the matching code on the desktop.",
+    "Click Show QR code to share all your projects and chats.",
+    "Scan with your phone, choose Connect once or Remember this device, then confirm the matching code on your computer.",
   ])
     steps.append(node("li", text));
   gate(
-    "Pair your desktop",
-    "Follow your coding tasks from this browser, even when you’re away from your computer.",
+    "Pair a device",
+    "Open your Wavefunction chats on this device.",
     steps,
     node(
       "small",

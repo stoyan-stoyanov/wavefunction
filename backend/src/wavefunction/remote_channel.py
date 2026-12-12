@@ -129,15 +129,21 @@ class Channel:
             raise ValueError("Expected an object")
         return result
 
-    async def unlock(self, origin: str, device: dict) -> None:
+    async def unlock(self, origin: str, device: dict, *, pairing: bool) -> bool:
+        """Only a fresh QR invitation can request one session without a saved credential."""
         challenge = secrets.token_bytes(32)
         host = urlsplit(origin).hostname
         if not host:
             raise ValueError("Invalid remote origin")
         credential_id = device.get("credential")
-        await self.send({"challenge": encode(challenge), "credential": credential_id})
-        credential = (await self.read())["credential"]
-        if not credential_id:
+        if pairing == bool(credential_id):
+            raise ValueError("Invalid pairing state")
+        await self.send({"challenge": encode(challenge), "credential": credential_id, "once": pairing})
+        response = await self.read()
+        if pairing and response == {"once": True}:
+            return False
+        credential = response["credential"]
+        if pairing:
             registration = verify_registration_response(
                 credential=credential,
                 expected_origin=origin,
@@ -161,3 +167,4 @@ class Channel:
             if encode(assertion.credential_id) != credential_id:
                 raise ValueError("Credential has changed")
             device["counter"] = assertion.new_sign_count
+        return True

@@ -123,11 +123,32 @@ async def test_threads_isolate_context_folders_models_and_attachments(coding, tm
         await dispatch(services, device, {**chat, "thread": a["id"]})
     with pytest.raises(ValueError, match="View only"):
         await dispatch(services, device, {**chat, "op": "send", "text": "Edit", "run": second["id"]})
+    # Workspace-wide devices also see chats created after pairing. A chat with
+    # Full Access remains readable but cannot be used to start remote tasks.
+    connected = {"all_chats": True, "control": True}
+    before = await dispatch(services, connected, chat)
+    later = await create(client, folder=str(folders[1]), mode="full")
+    listed = await dispatch(services, connected, {"op": "list"})
+    assert {row["id"] for row in listed["chats"]} >= {a["id"], b["id"], later["id"]}
+    limited = await dispatch(services, device, {"op": "list"})
+    assert [row["id"] for row in limited["chats"]] == [b["id"]]
+    view = await dispatch(services, connected, {**chat, "thread": later["id"]})
+    assert view["view_only"]
+    with pytest.raises(ValueError, match="View only"):
+        await dispatch(
+            services, connected, {"op": "send", "thread": later["id"], "text": "Edit", "scope": view["scope"]}
+        )
     # Moving a chat on the desktop must not silently grant another checkout.
     moved = await client.patch(f"/api/coding/threads/{b['id']}", json={"folder": str(folders[0])})
     assert moved.is_success
     with pytest.raises(ValueError, match="Chat changed"):
         await dispatch(services, device, chat)
+    with pytest.raises(ValueError, match="Chat changed"):
+        await dispatch(
+            services,
+            connected,
+            {**chat, "op": "send", "text": "Edit", "run": second["id"], "scope": before["scope"]},
+        )
 
 
 async def test_private_data_and_relative_folders_rejected(coding):

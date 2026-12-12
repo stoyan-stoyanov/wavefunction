@@ -1103,6 +1103,8 @@ class RemoteDevice(TypedDict):
     id: str
     name: str
     control: bool
+    temporary: bool
+    all_chats: bool
     chats: list[str]
     status: Literal["offline", "ready", "connected"]
 
@@ -1113,6 +1115,7 @@ class RemoteState(TypedDict):
     devices: list[RemoteDevice]
     pending: str | None
     code: str | None
+    remember: bool | None
     ready: bool
 
 

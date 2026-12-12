@@ -53,6 +53,32 @@ def click(page, name):
     page.get_by_role("button", name=name, exact=True).first.click()
 
 
+def scan(desktop, phone, *, control):
+    switch = desktop.get_by_role("switch", name="Allow control")
+    assert not switch.is_checked()
+    if control:
+        switch.click()
+    click(desktop, "Show QR code")
+    qr = desktop.get_by_alt_text("Pairing QR code")
+    qr.wait_for(timeout=5000)
+    image = Image.open(io.BytesIO(base64.b64decode(qr.get_attribute("src").split(",")[1])))
+    phone.goto(zxingcpp.read_barcode(image).text)
+    phone.get_by_role("button", name="Connect once").wait_for(timeout=95000)
+    assert "#" not in phone.url
+
+
+def confirm(desktop, phone):
+    code = phone.locator(".output").inner_text()
+    assert re.fullmatch("[0-9]{6}", code)
+    desktop.get_by_text(code, exact=True).wait_for()
+    click(desktop, "Codes match")
+    phone.get_by_role("heading", name="Projects").wait_for()
+    phone.get_by_role("heading", name="Sandbox project").wait_for()
+    phone.get_by_role("heading", name="Second project").wait_for()
+    phone.get_by_role("button", name="Second project chat").wait_for()
+    click(phone, "Welcome to Wavefunction")
+
+
 def check(browser, ui, token, folder):
     desktop = browser.new_page()
     desktop.route(
@@ -62,16 +88,18 @@ def check(browser, ui, token, folder):
     desktop.goto(ui)
     click(desktop, "Settings")
     desktop.get_by_text("Remote Control", exact=True).first.click()
-    desktop.get_by_label("Browser name").fill("Test phone")
-    desktop.get_by_role("checkbox", name=re.compile("Welcome to Wavefunction")).check()
-    switch = desktop.get_by_role("switch", name="Allow control")
-    assert not switch.is_checked()
-    switch.click()
-    click(desktop, "Pair browser")
-    qr = desktop.get_by_alt_text("Pairing QR code")
-    qr.wait_for(timeout=90000)
-    image = Image.open(io.BytesIO(base64.b64decode(qr.get_attribute("src").split(",")[1])))
-    invitation = zxingcpp.read_barcode(image).text
+    guest = browser.new_page(viewport={"width": 390, "height": 844})
+    scan(desktop, guest, control=False)
+    click(guest, "Connect once")
+    confirm(desktop, guest)
+    guest.get_by_text("View only", exact=False).wait_for()
+    assert not guest.get_by_role("textbox", name="Message").is_visible()
+    assert not (folder.parent / "app-data" / "remote-pairings.json").exists()
+    click(guest, "Disconnect")
+    guest.reload()
+    guest.get_by_role("heading", name="Pair a device").wait_for()
+    desktop.get_by_text("Paired devices", exact=True).wait_for(state="hidden", timeout=12000)
+    print("Connected once without a passkey. No pairing survived disconnect.", flush=True)
     phone = browser.new_page(viewport={"width": 390, "height": 844})
     cdp = phone.context.new_cdp_session(phone)
     cdp.send("WebAuthn.enable")
@@ -88,19 +116,18 @@ def check(browser, ui, token, folder):
             }
         },
     )
-    phone.goto(invitation)
-    click(phone, "Create passkey")
-    code = phone.locator(".output").inner_text()
-    assert "#" not in phone.url and re.fullmatch("[0-9]{6}", code)
-    desktop.get_by_text(code, exact=True).wait_for()
-    click(desktop, "Codes match")
-    click(phone, "Connect")
-    click(phone, "Connect to Wavefunction")
+    scan(desktop, phone, control=True)
+    click(phone, "Remember this device")
+    confirm(desktop, phone)
+    phone.get_by_role("textbox", name="Message").wait_for()
+    click(phone, "‹ Projects")
+    phone.get_by_role("heading", name="Projects").wait_for()
+    click(phone, "Lock")
+    phone.reload()
     click(phone, "Unlock")
-    phone.get_by_text("Welcome to Wavefunction").wait_for()
-    assert not phone.get_by_text("Second project chat").count()
-    phone.get_by_text("Welcome to Wavefunction").click()
-    print("Paired from Settings and unlocked a selected chat.", flush=True)
+    click(phone, "Welcome to Wavefunction")
+    phone.get_by_role("heading", name="Welcome to Wavefunction").wait_for()
+    print("Both projects were visible. Reconnected with the saved passkey.", flush=True)
     message = phone.get_by_role("textbox", name="Message")
     message.fill("fixture: question")
     click(phone, "Send")

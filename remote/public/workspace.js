@@ -14,6 +14,8 @@ export async function workspace(main, rpc, active) {
     if (busy || !active()) return;
     busy = true;
     error.hidden = true;
+    const buttons = screen.querySelectorAll("button:enabled");
+    for (const b of buttons) b.disabled = true;
     try {
       const response = await rpc(message);
       if (!active()) return;
@@ -25,38 +27,75 @@ export async function workspace(main, rpc, active) {
       return response;
     } finally {
       busy = false;
+      for (const b of buttons) b.disabled = false;
     }
   }
-  const index = async () => {
+  const index = async (first = false) => {
     if (busy) return;
     page++;
-    const data = await request({ op: "list" });
-    if (!data) return;
+    screen.replaceChildren(node("p", "Loading projects…", "connecting"));
+    const projects = new Map(),
+      chats = new Map();
+    let data, offset;
+    do {
+      data = await request({ op: "list", offset });
+      if (!data) return;
+      for (const project of data.projects ?? [])
+        projects.set(project.id, { name: project.name, items: [] });
+      for (const item of data.chats) chats.set(item.id, item);
+      offset = data.next;
+    } while (offset);
+    for (const item of chats.values()) {
+      const key = item.project_id ?? item.project ?? "";
+      if (!projects.has(key))
+        projects.set(key, { name: item.project || "Unassigned", items: [] });
+      projects.get(key).items.push(item);
+    }
+    const only = chats.values().next().value;
+    if (
+      first === true &&
+      chats.size === 1 &&
+      projects.size === 1 &&
+      !only.archived
+    )
+      return chat(only, data.control);
+    const header = node("div", "", "bar");
+    header.append(node("h1", "Projects"), button("Refresh", index));
     screen.replaceChildren(
-      node("h1", "Chats"),
+      header,
       node("small", data.control ? "Control · File tools only" : "View only"),
     );
-    if (!data.chats.length)
+    if (!projects.size)
       screen.append(
         node(
           "p",
-          "No shared chats available. Check your desktop settings.",
+          "Create a project or chat on your computer, then refresh.",
           "notice",
         ),
       );
-    for (const item of data.chats) {
-      const b = button(item.title, () => chat(item, data.control), "row");
-      b.prepend(node("small", item.project || "Unassigned"));
-      screen.append(b);
+    for (const project of projects.values()) {
+      const group = node("section", "", "project");
+      group.append(node("h2", project.name));
+      if (!project.items.length) group.append(node("small", "No chats yet"));
+      const archive = node("details");
+      archive.append(node("summary", "Archived chats"));
+      for (const item of project.items) {
+        const b = button(item.title, () => chat(item, data.control), "row");
+        if (item.helper) b.prepend(node("small", "Helper"));
+        (item.archived ? archive : group).append(b);
+      }
+      if (archive.childElementCount > 1) group.append(archive);
+      screen.append(group);
     }
-    screen.append(button("Refresh", index));
+    window.scrollTo(0, 0);
   };
-  async function chat(item, control) {
+  async function chat(item, allowed) {
     if (busy) return;
+    let control = false;
     const view = ++page;
     const thread = item.id;
     const bar = node("div", "", "bar"),
-      status = node("small"),
+      status = node("small", "Loading chat…"),
       history = node("div", "", "thread"),
       warnings = node("aside");
     const form = node("div", "", "composer"),
@@ -71,10 +110,12 @@ export async function workspace(main, rpc, active) {
     const stop = button("Stop", () => act({ op: "stop", run: current.run }));
     buttons.append(stop, send);
     form.append(text, buttons);
+    const showChanges = button("Changes", changes);
+    showChanges.hidden = true;
     bar.append(
-      button("‹ Chats", index),
+      button("‹ Projects", index),
       button("Refresh", update),
-      button("Changes", changes),
+      showChanges,
     );
     screen.replaceChildren(
       bar,
@@ -102,8 +143,14 @@ export async function workspace(main, rpc, active) {
         document.documentElement.scrollHeight - window.scrollY - innerHeight <
           100;
       current = data;
+      control = allowed && !data.view_only;
+      showChanges.hidden = Boolean(data.view_only);
       status.textContent = [
-        data.mode === "plan" ? "Plan" : "Code",
+        data.mode === "plan"
+          ? "Plan"
+          : data.mode === "full"
+            ? "Full Access"
+            : "Code",
         data.status.replaceAll("_", " "),
         !control
           ? "View only"
@@ -127,7 +174,7 @@ export async function workspace(main, rpc, active) {
           return detail;
         }),
       );
-      const key = JSON.stringify([data.run, data.sequence]);
+      const key = JSON.stringify([data.run, data.sequence, control]);
       if (key !== questionKey) {
         questionKey = key;
         questions.replaceChildren();
@@ -182,7 +229,7 @@ export async function workspace(main, rpc, active) {
     async function act(command) {
       if (!current || busy || view !== page) return;
       clearTimeout(timer);
-      const res = await request({ thread, ...command });
+      const res = await request({ thread, scope: current.scope, ...command });
       if (
         res?.accepted &&
         (command.op === "send" || command.op === "steer") &&
@@ -204,12 +251,13 @@ export async function workspace(main, rpc, active) {
     }
     async function changes() {
       if (busy || view !== page) return;
-      const data = await request({ op: "changes", thread });
+      const scope = current.scope;
+      const data = await request({ op: "changes", thread, scope });
       if (!data) return;
       clearTimeout(timer);
       page++;
       screen.replaceChildren(
-        button("‹ Chat", () => chat(item, control)),
+        button("‹ Chat", () => chat(item, allowed)),
         node("h2", "Changes · " + data.total),
       );
       for (const path of data.paths) {
@@ -222,7 +270,7 @@ export async function workspace(main, rpc, active) {
               diff.hidden = true;
               return;
             }
-            const response = await request({ op: "diff", thread, path });
+            const response = await request({ op: "diff", thread, path, scope });
             if (response) {
               diff.textContent = response.diff;
               diff.hidden = false;
@@ -237,5 +285,5 @@ export async function workspace(main, rpc, active) {
     }
     await update();
   }
-  await index();
+  await index(true);
 }

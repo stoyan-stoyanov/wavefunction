@@ -113,7 +113,6 @@ button:hover {
   background: var(--soft);
 }
 button:disabled {
-  opacity: 0.6;
   cursor: wait;
 }
 .primary {
@@ -234,4 +233,45 @@ label {
 
 [hidden] {
   display: none !important;
+}
+.gate button + small {
+  margin-top: -12px;
+  color: var(--muted);
+}
+.connecting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+.connecting::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--line);
+  border-top-color: var(--action);
+  border-radius: 50%;
+  animation: turn 0.9s linear infinite;
+}
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .connecting::before {
+    animation: none;
+  }
+}
+
+.project {
+  margin-top: 28px;
+}
+.project h2 {
+  overflow-wrap: anywhere;
+  margin-bottom: 10px;
+}
+.project summary {
+  font-size: 14px;
+  color: var(--muted);
 }
