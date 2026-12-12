@@ -54,20 +54,17 @@ def click(page, name):
     page.get_by_role("button", name=name, exact=True).first.click()
 
 
-def scan(desktop, phone, *, control):
+def scan(desktop, phone, *, customize):
     click(desktop, "Add a device")
     qr = desktop.get_by_alt_text("Pairing QR code")
     qr.wait_for(timeout=5000)
     src = qr.get_attribute("src")
     name = desktop.get_by_role("textbox", name="Device name")
     assert name.input_value()
-    switch = desktop.get_by_role("switch", name="Allow control")
-    assert not switch.is_checked()
-    if control:
+    if customize:
         name.fill("Travel tablet")
         click(desktop, "tablet")
         click(desktop, "purple")
-        switch.click()
     assert qr.get_attribute("src") == src
     image = Image.open(io.BytesIO(base64.b64decode(src.split(",")[1])))
     phone.goto(zxingcpp.read_barcode(image).text)
@@ -91,6 +88,59 @@ def confirm(desktop, phone):
 def manage(desktop, device, item):
     click(desktop, "Manage " + device)
     desktop.get_by_role("menuitem", name=item, exact=True).click()
+
+
+def check_guest(browser, desktop, records):
+    guest = browser.new_page(viewport={"width": 390, "height": 844})
+    guest.add_init_script("""
+        window.WebSocket = class extends WebSocket {
+          constructor(...args) {
+            super(...args);
+            window.fixtureConnection = this;
+          }
+        };
+    """)
+    scan(desktop, guest, customize=False)
+    click(guest, "Connect once")
+    confirm(desktop, guest)
+    click(guest, "Message Wavefunction")
+    draft = guest.get_by_role("textbox", name="Message")
+    draft.fill("A draft survives a background interruption")
+    # Freeze the page like a background mobile tab and lose its WebSocket.
+    cdp_guest = guest.context.new_cdp_session(guest)
+    guest.context.set_offline(True)
+    guest.evaluate("window.fixtureConnection.close()")
+    guest.get_by_text("Reconnecting…", exact=True).wait_for()
+    cdp_guest.send("Page.setWebLifecycleState", {"state": "frozen"})
+    guest.context.set_offline(False)
+    cdp_guest.send("Page.setWebLifecycleState", {"state": "active"})
+    guest.bring_to_front()
+    guest.get_by_text("Reconnecting…", exact=True).wait_for(state="hidden", timeout=65000)
+    assert draft.input_value() == "A draft survives a background interruption"
+    # Lose the acknowledgement after a send. Resume by reading the chat,
+    # without submitting the same prompt a second time.
+    draft.fill("Test an interrupted message")
+    guest.evaluate("""() => {
+        const ws = window.fixtureConnection;
+        document.querySelector('button[aria-label="Send"]').addEventListener("click", () => {
+          ws.onmessage = () => ws.close();
+        }, {once:true});
+    }""")
+    click(guest, "Send")
+    guest.get_by_text("Connection interrupted", exact=False).wait_for(timeout=25000)
+    guest.get_by_text("Synthetic reply", exact=False).wait_for(timeout=65000)
+    assert guest.get_by_role("group", name="Your message").count() == 1
+    assert draft.input_value() == "Test an interrupted message"
+    click(guest, "Back to projects")
+    guest.get_by_role("button", name="Second project chat").wait_for()
+    print("Returned to the same one-time session with the draft intact.", flush=True)
+    assert json.loads(records.read_text())["devices"] == {}
+    click(guest, "Disconnect")
+    guest.reload()
+    guest.get_by_role("heading", name="Pair a device").wait_for()
+    desktop.get_by_text("Paired devices", exact=True).wait_for(state="hidden", timeout=12000)
+    print("Connected once without a passkey. No pairing survived disconnect.", flush=True)
+    return guest
 
 
 def check(browser, ui, token, folder):
@@ -117,18 +167,7 @@ def check(browser, ui, token, folder):
     add.wait_for()
     assert not qr.count()
     records = folder.parent / "app-data" / "remote-pairings.json"
-    guest = browser.new_page(viewport={"width": 390, "height": 844})
-    scan(desktop, guest, control=False)
-    click(guest, "Connect once")
-    confirm(desktop, guest)
-    guest.get_by_text("View only", exact=False).wait_for()
-    assert not guest.get_by_role("textbox", name="Message").is_visible()
-    assert json.loads(records.read_text())["devices"] == {}
-    click(guest, "Disconnect")
-    guest.reload()
-    guest.get_by_role("heading", name="Pair a device").wait_for()
-    desktop.get_by_text("Paired devices", exact=True).wait_for(state="hidden", timeout=12000)
-    print("Connected once without a passkey. No pairing survived disconnect.", flush=True)
+    guest = check_guest(browser, desktop, records)
     phone = browser.new_page(viewport={"width": 390, "height": 844})
     cdp = phone.context.new_cdp_session(phone)
     cdp.send("WebAuthn.enable")
@@ -145,10 +184,10 @@ def check(browser, ui, token, folder):
             }
         },
     )
-    scan(desktop, phone, control=True)
+    scan(desktop, phone, customize=True)
     click(phone, "Remember this device")
     confirm(desktop, phone)
-    phone.get_by_role("textbox", name="Message").wait_for()
+    phone.get_by_role("button", name="Message Wavefunction").wait_for()
     manage(desktop, "Travel tablet", "Change icon and color")
     for choice in ("tablet", "purple"):
         assert desktop.get_by_role("button", name=choice, exact=True).get_attribute("aria-pressed") == "true"
@@ -160,25 +199,27 @@ def check(browser, ui, token, folder):
     click(desktop, "Save")
     for allowed in (False, True):
         manage(desktop, "Work laptop", "Manage permissions")
-        desktop.get_by_role("switch", name="Allow control").click()
+        desktop.get_by_role("switch", name="View only").click()
         click(desktop, "Save")
         desktop.get_by_text("Save", exact=True).wait_for(state="hidden")
         click(phone, "Refresh")
-        phone.get_by_role("textbox", name="Message").wait_for(state="visible" if allowed else "hidden")
+        phone.get_by_role("button", name="Message Wavefunction").wait_for(
+            state="visible" if allowed else "hidden"
+        )
     add.click()
     qr.wait_for()
     desktop.get_by_text("Work laptop", exact=True).wait_for()
     click(desktop, "Cancel pairing")
     qr.wait_for(state="hidden")
-    scan(desktop, guest, control=False)
+    scan(desktop, guest, customize=False)
     click(guest, "Connect once")
     confirm(desktop, guest)
-    guest.get_by_text("View only", exact=False).wait_for()
+    guest.get_by_role("button", name="Message Wavefunction").wait_for()
     manage(desktop, "My phone", "Rename")
     desktop.get_by_role("textbox", name="Device name").fill("Guest")
     click(desktop, "Save")
     desktop.get_by_text("Guest", exact=True).wait_for()
-    assert phone.get_by_role("textbox", name="Message").is_visible()
+    assert phone.get_by_role("button", name="Message Wavefunction").is_visible()
     power.click()
     add.wait_for(state="hidden")
     guest.get_by_text("Disconnected", exact=True).wait_for(timeout=6000)
@@ -196,8 +237,8 @@ def check(browser, ui, token, folder):
     phone.get_by_role("heading", name="Projects").wait_for()
     print("Changed permissions live, disconnected both devices and resumed only the saved one.", flush=True)
     click(phone, "Welcome to Wavefunction")
-    phone.get_by_role("textbox", name="Message").wait_for()
-    click(phone, "‹ Projects")
+    phone.get_by_role("button", name="Message Wavefunction").wait_for()
+    click(phone, "Back to projects")
     phone.get_by_role("heading", name="Projects").wait_for()
     click(phone, "Lock")
     phone.reload()
@@ -206,11 +247,13 @@ def check(browser, ui, token, folder):
     phone.get_by_role("heading", name="Welcome to Wavefunction").wait_for()
     print("Both projects were visible. Reconnected with the saved passkey.", flush=True)
     message = phone.get_by_role("textbox", name="Message")
+    click(phone, "Message Wavefunction")
     message.fill("fixture: question")
     click(phone, "Send")
     phone.get_by_label(re.compile("The app starts")).fill("Stop here for now")
     click(phone, "Send answers")
     phone.get_by_text("continued with your answer", exact=False).wait_for()
+    click(phone, "Message Wavefunction")
     message.fill("fixture: sensor")
     click(phone, "Send")
     phone.get_by_text("Added a greeting test", exact=False).wait_for()

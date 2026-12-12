@@ -6,7 +6,19 @@ const pair = /^#pair=([a-f0-9]{64})\.([a-f0-9]{64})\.([a-f0-9]{64})$/.exec(
   invitation,
 );
 const main = document.querySelector("main");
-const lock = document.querySelector("#lock");
+const theme = matchMedia("(prefers-color-scheme: dark)");
+const setTheme = () =>
+  document.documentElement.classList.toggle("dark", theme.matches);
+setTheme();
+theme.addEventListener("change", setTheme);
+let ui,
+  idleUntil,
+  guestUntil,
+  heartbeat,
+  ping,
+  lastExchange = 0,
+  reconnecting = false;
+let attempt = 0;
 const hex = (buffer) =>
   Array.from(new Uint8Array(buffer), (n) =>
     n.toString(16).padStart(2, "0"),
@@ -54,7 +66,7 @@ function gate(title, body, ...actions) {
   main.replaceChildren(
     mark,
     node("h1", title),
-    node("p", body, "muted"),
+    ...(body ? [node("p", body, "muted")] : []),
     ...actions,
   );
 }
@@ -88,46 +100,102 @@ function store(value) {
   });
 }
 function resetTimer() {
+  if (!active || document.hidden) return;
+  idleUntil = Date.now() + 300000;
   clearTimeout(timer);
-  timer = setTimeout(
-    () =>
-      once
-        ? finish("Disconnected", "Scan a new code to connect again.")
-        : finish("Remote locked", "Unlock again to continue."),
-    300000,
-  );
+  timer = setTimeout(expire, 300000);
 }
+function expire() {
+  if (once) finish("Disconnected", "Scan a new code to connect again.");
+  else finish("Remote locked", "Unlock again to continue.");
+}
+
 function finish(
   title = "Disconnected",
   body = "Check that Wavefunction is open and Remote Control is on.",
 ) {
   if (!active) return;
   active = false;
+  attempt++;
   clearTimeout(timer);
-  // Clear the screen immediately. Give the encrypted close notice time to
-  // reach the desktop even when the proxy delays WebSocket close frames.
-  if (phase === "chat" && socket?.readyState === WebSocket.OPEN) {
+  clearInterval(heartbeat);
+  for (const event of ["pointerdown", "keydown", "wheel"])
+    window.removeEventListener(event, resetTimer, true);
+  // An explicit disconnect consumes the session, even on a healthy connection.
+  const ws = socket;
+  if (phase === "chat" && ws?.readyState === WebSocket.OPEN) {
     send(JSON.stringify({ op: "disconnect", id: ++sequence }));
-    setTimeout(() => socket.close(), 1500);
-  } else socket?.close();
-  lock.hidden = true;
-  if (settled) settled({ error: "Disconnected" });
+    setTimeout(() => ws.close(), 1500);
+  } else ws?.close();
+  device = null;
+  settled?.({ error: "Disconnected" });
+  ui?.close();
+  ui = null;
   gate(title, body, button("Return to Remote", reload, "primary"));
   if (saved) main.append(forgetButton());
 }
 
-function rpc(message) {
-  return new Promise((resolve, reject) => {
-    if (!active || settled || socket.readyState !== 1)
-      return reject(Error("Connection busy"));
-    const deadline = setTimeout(() => finish(), 15000);
+function recover() {
+  if (!active) return;
+  if (!guestUntil || !ui) return finish();
+  if (Date.now() >= Math.min(guestUntil, idleUntil)) return expire();
+  attempt++;
+  phase = "paused";
+  socket?.close();
+  ui.pause();
+  // Drop any outstanding operation. Refreshing state is safe, resending a
+  // message, answer, or stop after an ambiguous disconnect is not.
+  settled?.();
+  reconnecting = true;
+  if (!document.hidden && navigator.onLine) joinRelay();
+}
+
+async function rpc(message) {
+  if (ping) await ping;
+  if (!active || phase !== "chat") return;
+  if (settled) return { error: "Connection busy. Try again." };
+  if (socket.readyState !== WebSocket.OPEN) {
+    recover();
+    return;
+  }
+  return new Promise((resolve) => {
+    const deadline = setTimeout(recover, message.op === "ping" ? 4500 : 15000);
     settled = (result) => {
       clearTimeout(deadline);
-      resolve(result);
+      settled = null;
+      lastExchange = Date.now();
+      const mutation = ["send", "steer", "stop", "answer"].includes(message.op);
+      resolve(
+        result ??
+          (mutation
+            ? {
+                error:
+                  "Connection interrupted. Check the chat before trying again.",
+              }
+            : undefined),
+      );
     };
     send(JSON.stringify({ ...message, id: ++sequence }));
   });
 }
+
+function checkConnection() {
+  if (!active || !ui || document.hidden) return;
+  if (Date.now() >= idleUntil || (guestUntil && Date.now() >= guestUntil))
+    return expire();
+  if (phase === "paused") {
+    if (navigator.onLine) joinRelay();
+    return;
+  }
+  if (phase !== "chat") return;
+  if (socket.readyState !== WebSocket.OPEN) return recover();
+  if (guestUntil && !settled && Date.now() - lastExchange >= 3500) {
+    ping = rpc({ op: "ping" }).finally(() => {
+      ping = null;
+    });
+  }
+}
+
 async function passkey(data) {
   const common = {
     challenge: Uint8Array.fromBase64(data.challenge, { alphabet: "base64url" }),
@@ -206,9 +274,9 @@ function chooseAccess(data) {
   } else if (data.once) {
     gate(
       "Pair this device",
-      "Choose how you want to connect.",
+      "",
       button("Remember this device", authenticate, "primary"),
-      node("small", "Create a passkey to reconnect later without scanning."),
+      node("small", "Use a passkey next time."),
       button("Connect once", () => {
         if (phase !== "choose") return;
         phase = "compare";
@@ -216,7 +284,7 @@ function chooseAccess(data) {
         send(JSON.stringify({ once: true }));
         gate("Connecting…", "Look for a matching code on your computer.");
       }),
-      node("small", "No passkey. Closing this page ends the session."),
+      node("small", "No passkey. Ends when you close this page."),
     );
   } else {
     // Desktops built before one-time access still require a passkey.
@@ -231,28 +299,37 @@ function chooseAccess(data) {
 function openChats() {
   if (!active) return;
   phase = "chat";
+  sequence = 0;
+  lastExchange = Date.now();
+  if (reconnecting) {
+    reconnecting = false;
+    ui.refresh();
+    return;
+  }
   main.className = "";
-  lock.hidden = false;
-  lock.textContent = once ? "Disconnect" : "Lock";
-  lock.onclick = () =>
+  const exit = () =>
     finish(
       once ? "Disconnected" : "Remote locked",
       once
         ? "Scan a new code to connect again."
         : "Your tasks can keep running on the desktop.",
     );
-  for (const event of ["pointerdown", "keydown", "scroll"])
-    window.addEventListener(event, resetTimer, { passive: true });
+  for (const event of ["pointerdown", "keydown", "wheel"])
+    window.addEventListener(event, resetTimer, {
+      passive: true,
+      capture: true,
+    });
   resetTimer();
-  workspace(main, rpc, () => active).catch(() => finish());
+  if (guestUntil) heartbeat = setInterval(checkConnection, 4000);
+  ui = workspace(main, rpc, once, exit);
 }
 
-async function receive(data) {
+async function receive(data, ws) {
+  if (ws !== socket || !active) return;
   if (data.closed) {
     socket.close();
     return finish();
   }
-  if (!active) return;
   if (phase === "proof") {
     const input = (role) => utf8("wavefunction/v1/" + role + "/" + binding);
     if (
@@ -267,10 +344,19 @@ async function receive(data) {
     const proof = hex(
       await crypto.subtle.sign("HMAC", device.key, input("browser")),
     );
+    if (ws !== socket || !active) return;
     phase = "verify";
     send(JSON.stringify({ proof }));
   } else if (
     phase === "verify" &&
+    reconnecting &&
+    data.resumed &&
+    data.unlocked
+  ) {
+    openChats();
+  } else if (
+    phase === "verify" &&
+    !reconnecting &&
     data.challenge &&
     Boolean(data.credential) !== Boolean(pair)
   ) {
@@ -283,6 +369,13 @@ async function receive(data) {
       node("p", data.compare, "output"),
     );
   } else if (phase === "pairing" && once && data.unlocked && !data.paired) {
+    if (data.resume) {
+      const key = await importKey(data.secret);
+      if (!active || ws !== socket) return;
+      // Never pass a one-time key to store(). Reloading or closing loses it.
+      device = { route: data.resume, pin: device.pin, key };
+      guestUntil = Date.now() + 1800000;
+    }
     openChats();
   } else if (phase === "pairing" && !once && data.paired) {
     phase = "saving";
@@ -323,22 +416,28 @@ async function connect() {
   );
   if (!active) return;
   go.run(wasm.instance);
-  // The QR is available before a cold relay has registered the listener.
-  // Retry the rendezvous only. Never replay an authenticated action.
-  const deadline = Date.now() + (pair ? 95000 : 12000);
-  let delay = 500;
-  const timeout = setTimeout(
-    () =>
-      finish(
-        "Couldn’t connect",
-        pair
-          ? "Click Add a device on your computer and scan the new code."
-          : "Check that Wavefunction is open and Remote Control is on.",
-      ),
-    deadline - Date.now(),
-  );
+  joinRelay(status);
+}
+
+function joinRelay(status) {
+  const epoch = ++attempt;
+  phase = "joining";
+  const current = () => active && epoch === attempt;
+  const deadline = Date.now() + (reconnecting ? 60000 : pair ? 95000 : 12000);
+  let delay = 400;
+  const timeout = setTimeout(() => {
+    if (!current()) return;
+    if (reconnecting && (document.hidden || !navigator.onLine))
+      return recover();
+    finish(
+      "Couldn’t connect",
+      pair
+        ? "Click Add a device on your computer and scan the new code."
+        : "Check that Wavefunction is open and Remote Control is on.",
+    );
+  }, deadline - Date.now());
   function join() {
-    if (!active) return;
+    if (!current()) return;
     const ws = new WebSocket(
       document.querySelector('meta[name="relay"]').content,
     );
@@ -347,49 +446,61 @@ async function connect() {
     let joined = false,
       waiting;
     function retry() {
-      // Proxies can delay a missing-listener close when the desktop is
-      // reopening its route after Lock. Only retry before a peer is matched.
       ws.onclose = ws.onmessage = null;
       ws.close();
-      status.textContent = "Waiting for your computer…";
+      if (!current()) return;
+      if (status) status.textContent = "Waiting for your computer…";
+      if (reconnecting && (document.hidden || !navigator.onLine))
+        return recover();
       setTimeout(join, delay);
       delay = Math.min(delay * 2, 3000);
     }
     ws.onopen = () => {
+      if (!current()) return ws.close();
       ws.send("join " + device.route);
       waiting = setTimeout(() => {
-        if (active && !joined && Date.now() < deadline) retry();
+        if (current() && !joined) retry();
       }, 3000);
     };
     ws.onclose = (event) => {
       clearTimeout(waiting);
-      if (!active) return;
+      if (!current() || socket !== ws) return;
       if (
-        !joined &&
-        (event.code === 4404 || event.code === 1006) &&
-        Date.now() < deadline
+        (!joined && (event.code === 4404 || event.code === 1006)) ||
+        (reconnecting && phase !== "chat")
       )
         return retry();
       clearTimeout(timeout);
-      if (phase !== "saving") finish();
+      if (phase !== "saving") recover();
     };
     ws.onmessage = (event) => {
       clearTimeout(waiting);
+      if (!current() || socket !== ws) return ws.close();
       if (event.data !== "connected") return finish();
       joined = true;
-      clearTimeout(timeout);
       window.startChannel(
         device.pin,
         ws,
         (write, hash) => {
+          if (!current() || socket !== ws) return;
           send = write;
           binding = hash;
           phase = "proof";
         },
         (msg) => {
-          receive(JSON.parse(msg)).catch(() =>
-            finish("Verification failed", "Check your pairing on the desktop."),
-          );
+          if (!current() || socket !== ws) return;
+          receive(JSON.parse(msg), ws)
+            .then(() => {
+              if (current() && (phase === "chat" || phase === "choose"))
+                clearTimeout(timeout);
+            })
+            .catch(() => {
+              if (current())
+                finish(
+                  "Verification failed",
+                  "Check your pairing on the desktop.",
+                );
+            });
         },
       );
     };
@@ -413,22 +524,24 @@ async function boot() {
   }
   const steps = node("ol");
   for (const text of [
-    "Open Wavefunction on your computer and go to Settings → Remote Control.",
-    "Turn on Remote Control and click Add a device.",
-    "Scan with your phone, choose Connect once or Remember this device, then confirm the matching code on your computer.",
+    "Open Settings → Remote Control.",
+    "Turn it on and choose Add a device.",
+    "Scan the QR code and match the digits.",
   ])
     steps.append(node("li", text));
-  gate(
-    "Pair a device",
-    "Open your Wavefunction chats on this device.",
-    steps,
-    node(
-      "small",
-      "Experimental · Requires a desktop build with Remote Control.",
-    ),
-  );
+  gate("Pair a device", "On your computer", steps);
 }
-window.addEventListener("pagehide", () => finish());
+function foreground() {
+  if (!ui || document.hidden || !active) return;
+  checkConnection();
+  if (active && phase === "chat") ui.refresh();
+}
+window.addEventListener("pagehide", (event) => {
+  if (!event.persisted) finish();
+});
+window.addEventListener("pageshow", foreground);
+window.addEventListener("online", foreground);
+document.addEventListener("visibilitychange", foreground);
 // A scanner can reuse the open tab. A fragment change alone won't run boot again.
 window.addEventListener("hashchange", () => {
   if (location.hash.startsWith("#pair=")) location.reload();

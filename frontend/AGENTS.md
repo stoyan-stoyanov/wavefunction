@@ -2,6 +2,8 @@
 
 React, TypeScript (strict, no `any`), Vite, zustand and Tailwind. Read the root [AGENTS.md](../AGENTS.md) first.
 
+The phone client (`src/remote`) shares `coding/chat-parts.tsx` with desktop. Keep pairing keys out of React and keep the chat mounted when the transport reconnects.
+
 ## Where things are (`src/`)
 
 | Area                                                              | Files                                                                                                                                                          |

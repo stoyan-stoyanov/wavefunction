@@ -555,6 +555,22 @@ class Repository:
                 totals[parent] = merge_usage(totals.get(parent), json.loads(usage or "{}"))
         return totals
 
+    def remote_activity(self, project_id: str, run_id: str) -> list[dict]:
+        """Just the live status transitions. Never send tool inputs, results or reasoning."""
+        with self._history(project_id) as connection:
+            rows = connection.execute(
+                "SELECT event_type, substr(json_extract(payload_json, '$.id'), 1, 128), "
+                "substr(json_extract(payload_json, '$.tool'), 1, 64) FROM run_events "
+                "WHERE run_id = ? AND event_type IN ('model_call_started','model_retry','tool_started',"
+                "'tool_completed','tool_failed','summarization_started','summarization_finished',"
+                "'summarization_failed') ORDER BY sequence DESC LIMIT 48",
+                (run_id,),
+            ).fetchall()
+        return [
+            {"event_type": kind, "payload": {"id": call_id, "tool": tool} if kind.startswith("tool_") else {}}
+            for kind, call_id, tool in reversed(rows)
+        ]
+
     def recent_run_versions(self, project_id: str, conversation_id: str, limit: int) -> list[tuple]:
         """Identify changes to recent turns without decoding the task specs or event payloads."""
         with self._history(project_id) as connection:

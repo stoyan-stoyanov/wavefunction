@@ -81,19 +81,30 @@ def listing(ws, device: dict, offset: int) -> dict:
         page = 200
         with ws.db() as db:
             projects = db.execute(
-                "SELECT id, substr(name,1,100) AS name FROM coding_projects "
+                "SELECT id, substr(name,1,100) AS name, icon, icon_color FROM coding_projects "
                 "ORDER BY position, created_at, id LIMIT ? OFFSET ?",
                 (page + 1, offset),
             ).fetchall()
             rows = db.execute(
-                "SELECT id, substr(title,1,120) AS title, project_id, archived, "
-                "parent_thread_id IS NOT NULL AS helper FROM coding_threads "
+                "SELECT id, substr(title,1,120) AS title, project_id, archived, pinned, "
+                "parent_thread_id, conversation_id FROM coding_threads "
                 "ORDER BY pinned DESC, updated_at DESC, id LIMIT ? OFFSET ?",
                 (page + 1, offset),
             ).fetchall()
+        chats = [dict(row) for row in rows[:page]]
+        states = (
+            ws.services.repository.conversation_summaries(
+                ws.agent_id, [chat["conversation_id"] for chat in chats]
+            )
+            if chats
+            else {}
+        )
+        for chat in chats:
+            chat["status"] = states[chat.pop("conversation_id")]["status"]
+            chat["helper"] = bool(chat["parent_thread_id"])
         return {
             "projects": [dict(p) for p in projects[:page]],
-            "chats": [dict(row) for row in rows[:page]],
+            "chats": chats,
             "next": offset + page if max(len(rows), len(projects)) > page else None,
         }
     chats = []
@@ -122,8 +133,10 @@ def transcript(services, tid: str, scope: dict, previous: str, control: bool) ->
         if f["status"] == "open"
     ][-5:]
     versions = repo.recent_run_versions(owner, scope["conversation"], 6)
+    model = services.coding_workspace.thread(tid)["model"]
+    model_name = "Offline demo" if model["provider"] == "demo" else model["model"][:100]
     revision = hashlib.sha256(
-        json.dumps([tid, scope, summary, versions, findings, control]).encode()
+        json.dumps([tid, scope, summary, versions, findings, control, model_name]).encode()
     ).hexdigest()
     # A queued backlog can push the running task off the last page.
     if previous == revision and (not running or any(row[0] == running for row in versions)):
@@ -132,7 +145,16 @@ def transcript(services, tid: str, scope: dict, previous: str, control: bool) ->
     messages = []
     questions = []
     remote = False
+    compacting = False
     for row in rows:
+        if row["kind"] == "compact":
+            if row["id"] == running:
+                compacting = True
+            else:
+                messages.append(
+                    {"role": "compaction", "text": "done" if row["status"] == "completed" else "failed"}
+                )
+            continue
         data = row["input"]
         messages.append(
             {"role": "user", "text": excerpt(str(data.get("display_text") or data.get("text") or ""), 4000)}
@@ -141,13 +163,25 @@ def transcript(services, tid: str, scope: dict, previous: str, control: bool) ->
             row["id"],
             limit=60,
             tail=True,
-            event_types=("steering_requested", "assistant_message", "assistant_delta", "run_questions"),
+            event_types=(
+                "steering_requested",
+                "assistant_message",
+                "assistant_delta",
+                "run_questions",
+                "summarization_finished",
+                "summarization_failed",
+            ),
         )
         if running == row["id"]:
             remote = row["kind"] == "remote"
         for event in events:
             payload = event["payload"]
             kind = event["event_type"]
+            if kind.startswith("summarization_"):
+                messages.append(
+                    {"role": "compaction", "text": "done" if kind == "summarization_finished" else "failed"}
+                )
+                continue
             if kind == "run_questions":
                 if running == row["id"] and summary["pause_sequence"] == event["sequence"]:
                     questions = payload["groups"]
@@ -171,6 +205,9 @@ def transcript(services, tid: str, scope: dict, previous: str, control: bool) ->
         "view_only": not scope["folder"],
         "messages": messages[-16:],
         "run": running,
+        "activity": repo.remote_activity(owner, running) if running and not compacting else [],
+        "compacting": compacting,
+        "model": model_name,
         "status": summary["status"],
         "remote": remote,
         "latest": summary["last_run_id"],

@@ -219,6 +219,8 @@ class Remote:
         from .remote_channel import Channel, context
 
         ctx = context(device)
+        loop = asyncio.get_running_loop()
+        guest_end = 0.0
         delay = 1
         while self.active:
             try:
@@ -234,11 +236,16 @@ class Remote:
                     channel = Channel(socket, ctx)
                     async with asyncio.timeout(15):
                         await channel.handshake(device["secret"])
-                    async with asyncio.timeout(75):
-                        remember = await channel.unlock(self.origin, device, pairing=invitation is not None)
-                    delay = 1
                     welcome: dict = {"unlocked": True}
-                    if invitation is not None:
+                    if invitation is not None and self.temporary.get(did) is device:
+                        # Only the confirmed tab has the new secret. The QR and
+                        # remembered devices can never use this path.
+                        invitation.reschedule(guest_end)
+                        welcome["resumed"] = True
+                        device["last_connected"] = now_iso()
+                    elif invitation is not None:
+                        async with asyncio.timeout(75):
+                            remember = await channel.unlock(self.origin, device, pairing=True)
                         if self.pending != did or self.confirm is None:
                             return
                         confirmation = self.confirm
@@ -248,33 +255,53 @@ class Remote:
                         profile = await confirmation
                         if not self.active or self.pending != did:
                             return
-                        # Confirmation consumes the invitation. Continue on this authenticated
-                        # channel, with a fresh route and secret only for future passkey unlocks.
-                        invitation.reschedule(None)
-                        device.update(profile.model_dump(), last_connected=now_iso())
+                        # Retire the QR even for a one-time session. Send the new
+                        # route and secret only inside the confirmed channel.
+                        device.update(
+                            profile.model_dump(),
+                            last_connected=now_iso(),
+                            listen=secrets.token_hex(32),
+                            secret=secrets.token_hex(32),
+                        )
                         if remember:
-                            device.update(listen=secrets.token_hex(32), secret=secrets.token_hex(32))
+                            invitation.reschedule(None)
                             self.save({**self.devices, did: device})
                             welcome.update(paired=routing(device["listen"]), secret=device["secret"])
                         else:
+                            guest_end = loop.time() + 1800
+                            invitation.reschedule(guest_end)
+                            welcome.update(resume=routing(device["listen"]), secret=device["secret"])
                             self.temporary[did] = device
                         self.pending = self.code = self.remember = None
                         self.confirm = None
-                    elif not self.active or self.devices.get(did) is not device:
-                        return
                     else:
+                        async with asyncio.timeout(75):
+                            await channel.unlock(self.origin, device, pairing=False)
+                        if not self.active or self.devices.get(did) is not device:
+                            return
                         device["last_connected"] = now_iso()
                         self.save(self.devices)
+                    delay = 1
                     self.connected.add(did)
+                    dropped = False
                     try:
                         async with asyncio.timeout(1800):
                             await channel.send(welcome)
                             await self.serve(channel, did, device)
+                    except Exception:
+                        if guest_end and invitation is not None:
+                            dropped = True
+                            # A suspended tab can lose its socket. Bound the grace
+                            # period even if the relay never accepts another join.
+                            invitation.reschedule(min(guest_end, loop.time() + 300))
+                        raise
                     finally:
-                        # An upstream proxy may delay forwarding WebSocket close.
-                        with suppress(Exception):
-                            async with asyncio.timeout(1):
-                                await channel.send({"closed": True})
+                        # A proxy can delay close frames. A dropped guest socket
+                        # is recoverable, an explicit stop/revocation is final.
+                        if not dropped:
+                            with suppress(Exception):
+                                async with asyncio.timeout(1):
+                                    await channel.send({"closed": True})
                     if invitation is not None:
                         return
                     # A normal lock can be followed immediately by a passkey unlock.
@@ -283,20 +310,26 @@ class Remote:
             except Exception as error:
                 # Never put URLs, invitation material, or protocol payloads in logs.
                 logger.debug("Remote connection ended (%s)", type(error).__name__)
-                if invitation is not None and (
-                    self.pending != did or "credential" in device or self.code is not None
+                if (
+                    invitation is not None
+                    and not guest_end
+                    and (self.pending != did or "credential" in device or self.code is not None)
                 ):
                     return
             finally:
                 self.connected.discard(did)
                 self.online.discard(did)
+            if guest_end and delay == 1:
+                # Reopen a dropped session promptly. Back off if the relay is down.
+                delay = 2
+                continue
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30)
 
     async def serve(self, channel, did, device):
         sequence = 0
         while self.active:
-            request = await asyncio.wait_for(channel.read(), timeout=120)
+            request = await asyncio.wait_for(channel.read(), timeout=12 if did in self.temporary else 120)
             sequence += 1
             if (
                 not self.active
@@ -306,6 +339,9 @@ class Remote:
                 return
             if request == {"op": "disconnect"}:
                 return
+            if request == {"op": "ping"}:
+                await channel.send({"pong": True})
+                continue
             try:
                 result = await dispatch(self.services, device, request)
             except (KeyError, ValueError, RuntimeError, OSError):

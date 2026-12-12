@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 if [ "${VERCEL:-}" = 1 ]; then
+  npm --prefix ../frontend ci --include=dev --ignore-scripts --no-audit --no-fund
   build=$(mktemp -d)
   curl -fsSL https://go.dev/dl/go1.27.5.linux-amd64.tar.gz -o "$build/go.tgz"
   echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  $build/go.tgz" | sha256sum -c -
@@ -9,6 +10,7 @@ if [ "${VERCEL:-}" = 1 ]; then
   export PATH="$build/go/bin:$PATH" GOROOT="$build/go"
 fi
 mkdir -p dist
+node ../frontend/build-remote.mjs
 cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/
 cp "$(go env GOROOT)/LICENSE" dist/go-license.txt
 GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o dist/channel.wasm channel/main.go

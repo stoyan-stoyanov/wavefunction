@@ -123,19 +123,19 @@ export function DeviceFields({
           </fieldset>
         </>
       )}
-      {(!field || field === "permissions") && (
-        <div className={cn(!field && "mt-5 border-t pt-3")}>
+      {field === "permissions" && (
+        <div>
           <label className="flex cursor-pointer items-center justify-between gap-3">
-            Allow control
+            View only
             <Switch
-              checked={profile.control}
-              onCheckedChange={(control) => onChange({ ...profile, control })}
+              checked={!profile.control}
+              onCheckedChange={(viewOnly) => onChange({ ...profile, control: !viewOnly })}
             />
           </label>
           <p className="mt-1 text-xs leading-5 font-normal text-muted-foreground">
             {profile.control
               ? "Send messages, stop tasks and edit files in Code mode."
-              : "View only. Read chats and review file changes."}
+              : "Read chats and review file changes."}
           </p>
         </div>
       )}
@@ -188,7 +188,8 @@ export function DeviceRow({
             {device.status === "connected" && (
               <span className="mr-1.5 inline-block size-1.5 rounded-full bg-emerald-500 align-middle" />
             )}
-            {status(device)} · {device.control ? "Control" : "View only"}
+            {device.temporary && device.status !== "connected" ? "Reconnecting…" : status(device)}
+            {!device.control && " · View only"}
             {device.temporary && " · One-time connection"}
           </div>
           {!device.all_chats && (

@@ -91,7 +91,7 @@ function defaultProfile(devices: State["devices"]): Profile {
   let name = "My phone";
   let number = 2;
   while (devices.some((d) => d.name === name)) name = "My phone " + number++;
-  return { name, icon: "phone", color: "blue", control: false };
+  return { name, icon: "phone", color: "blue", control: true };
 }
 
 function Pairing({
@@ -159,19 +159,15 @@ function Pairing({
               />
               <div>
                 <h3 className="text-sm font-medium">Scan to pair</h3>
-                <p
-                  role="status"
-                  className="mt-1 flex min-h-5 items-center justify-center gap-1.5 text-xs text-muted-foreground"
-                >
-                  {state.ready ? (
-                    "Use your phone’s camera."
-                  ) : (
-                    <>
-                      <LoaderCircle className="size-3.5 animate-spin" />
-                      Connecting… You can scan now.
-                    </>
-                  )}
-                </p>
+                {!state.ready && (
+                  <p
+                    role="status"
+                    className="mt-1 flex items-center justify-center gap-1.5 text-xs text-muted-foreground"
+                  >
+                    <LoaderCircle className="size-3.5 animate-spin" />
+                    Connecting… You can scan now.
+                  </p>
+                )}
               </div>
             </>
           ) : creating ? (
@@ -186,6 +182,9 @@ function Pairing({
           )}
         </div>
       </div>
+      <p className="mt-4 border-t pt-3 text-xs leading-5 text-muted-foreground">
+        New devices can access all projects and chats. Keep this computer awake and Wavefunction open.
+      </p>
     </section>
   );
 }
@@ -307,10 +306,6 @@ export function RemoteSettings() {
                     }
                   />
                 )}
-                <p className="mt-3 text-xs leading-5 text-muted-foreground">
-                  New devices can access all projects and chats. Keep this computer awake and Wavefunction
-                  open.
-                </p>
               </div>
             </>
           )}
