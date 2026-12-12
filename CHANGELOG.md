@@ -4,6 +4,12 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-12
+
+### Added
+
+- [Remote Control](https://www.wavefunction.si/docs/remote-control) (beta) lets you follow tasks, send messages and review edits from your phone or tablet without a Wavefunction account. Turn it on in Settings and choose **Add a device**. Paired devices can see all your projects and chats. Connect once or save a passkey for later. Keep your computer awake with Wavefunction open.
+
 ## 0.7.1 - 2026-12-11
 
 ### Added

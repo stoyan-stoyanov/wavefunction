@@ -183,7 +183,9 @@ class EnvironmentMiddleware(AgentMiddleware):
         isolated = self.context.folder_grants is not None and bool(
             self.context.coding_workspace.delivery.worktree(self.context.desktop_copy)
         )
-        if isolated:
+        if self.context.folder_grants is not None and not self.context.parent_run_id:
+            local += " This is a remote task. Use only the available file tools in this folder. Leave commands, permissions and external actions to the user on the desktop."
+        elif isolated:
             local += " You are a helper: write only in your own worktree, its granted Git metadata, and scratch. Ask the parent to handle other paths or new permissions."
         elif self.context.folder_grants is not None:
             # As Codex tells its sub-agents: they are not alone in the checkout.

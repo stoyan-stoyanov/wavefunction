@@ -110,7 +110,7 @@ def branches(root):
 LISTED_FILES = 5000
 
 
-def state(root):
+def state(root, *, remote=False):
     top = Path(text(root, "rev-parse", "--show-toplevel")).resolve()
     if top != root:
         raise ValueError("Choose the repository root to see its Git changes.")
@@ -127,6 +127,15 @@ def state(root):
         if "R" in status or "C" in status:
             original = os.fsdecode(entries[i])
             i += 1
+        if remote:
+            from .remote_files import permitted
+
+            if not permitted(root, root / name) or (original and not permitted(root, root / original)):
+                continue
+            total += 1
+            if len(files) < 100:
+                files.append({"path": name})
+            continue
         total += 1
         # A conflict past the listed files still blocks staging, committing and publishing.
         conflicted = conflicted or "U" in status or status in {"AA", "DD"}
@@ -151,6 +160,8 @@ def state(root):
                 "conflict": "U" in status or status in {"AA", "DD"},
             }
         )
+    if remote:
+        return {"files": files, "total_files": total}
     index = Path(text(root, "rev-parse", "--path-format=absolute", "--git-path", "index"))
     index_hash = hashlib.sha256(index.read_bytes()).hexdigest() if index.exists() else "absent"
     # The whole status is in the version: a file past the listed ones that appears, goes or
@@ -204,7 +215,7 @@ def state(root):
     }
 
 
-def diff(root, name, staged=False, combined=False):
+def diff(root, name, staged=False, combined=False, *, remote=False):
     name = path(root, name)
     if combined:
         head = text(root, "rev-parse", "--verify", "HEAD", check=False)
@@ -244,6 +255,11 @@ def diff(root, name, staged=False, combined=False):
                         from .fileops import _spelled
 
                         original = path(root, original)
+                        if remote:
+                            from .remote_files import permitted
+
+                            if not permitted(root, root / original):
+                                raise ValueError("Unavailable original path")
                         # Exactly that spelling: a case-insensitive volume also finds a case-only rename's new name.
                         if (
                             (root / original).exists()
@@ -354,6 +370,40 @@ def cleanup_check(root, destination, saved_tree=None, owner=None):
 def operate(request):
     root = Path(request["root"]).resolve()
     action = request.get("action", "state")
+    if request.get("remote"):
+        from .remote_files import permitted
+
+        # fileops handles exactly one operation per sandbox process. Do not
+        # inherit system/user programs, Git hooks, fsmonitor, or lazy fetches.
+        if action not in {"state", "diff", "checkpoint_capture"} or root != Path(request["root"]):
+            raise ValueError("Unavailable Git operation")
+        os.environ.update(
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_ATTR_NOSYSTEM="1",
+            GIT_ALLOW_PROTOCOL="",
+            GIT_NO_LAZY_FETCH="1",
+            GIT_CONFIG_COUNT="5",
+            GIT_CONFIG_KEY_0="core.hooksPath",
+            GIT_CONFIG_VALUE_0=os.devnull,
+            GIT_CONFIG_KEY_1="core.fsmonitor",
+            GIT_CONFIG_VALUE_1="false",
+            GIT_CONFIG_KEY_2="core.untrackedCache",
+            GIT_CONFIG_VALUE_2="false",
+            GIT_CONFIG_KEY_3="diff.ignoreSubmodules",
+            GIT_CONFIG_VALUE_3="all",
+            GIT_CONFIG_KEY_4="commit.gpgSign",
+            GIT_CONFIG_VALUE_4="false",
+        )
+        keys = git(root, "config", "--includes", "--name-only", "--null", "--list").lower().split(b"\0")
+        if any(k.startswith((b"filter.", b"include.", b"includeif.", b"core.worktree")) for k in keys):
+            raise ValueError("Review this repository's Git configuration on the desktop.")
+        if action == "state":
+            return state(root, remote=True)
+        if action == "diff":
+            if not permitted(root, root / request["path"]):
+                raise ValueError("Unavailable path")
+            return diff(root, request["path"], combined=True, remote=True)
     if action == "worktree_delete":
         # Only the explicitly confirmed chat-deletion path uses forced removal.
         # Automatic retention continues to require a completely clean checkout.

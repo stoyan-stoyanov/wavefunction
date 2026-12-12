@@ -79,6 +79,20 @@ export default function Home() {
         <Minimal />
         <ComputerUse />
         <Routines />
+        <section id="remote-control" className="scroll-mt-16 pt-44 sm:pt-64">
+          <Container>
+            <h2 className="reveal max-w-[20ch] text-balance text-[clamp(2.5rem,6vw,4.75rem)] font-semibold leading-none tracking-[-0.045em]">
+              Pick up a chat on your phone
+            </h2>
+            <p className="reveal mt-7 max-w-[40rem] text-lg leading-relaxed text-soft sm:text-xl">
+              Scan a QR code to follow a task, answer a question or review a change.
+              Your computer keeps working while you’re away. No account required.
+            </p>
+            <a className="reveal mt-6 inline-block underline underline-offset-4" href="/docs/remote-control">
+              Set up Remote Control (Beta) →
+            </a>
+          </Container>
+        </section>
         <Providers />
         <Privacy />
         <OpenSource />
@@ -717,7 +731,7 @@ function FAQ() {
     {
       question: "Is it truly private?",
       answer:
-        "Yes. Wavefunction collects nothing: no telemetry, no usage data, no analytics and no crash reports. Your conversations and settings stay on your computer. What leaves it goes only to the models, connectors and websites you use, and to GitHub to check for updates. Use a local model through Ollama or LM Studio to keep inference on your computer too, or a provider with zero data retention.",
+        "The desktop app stores chats locally and sends no usage analytics or crash reports. It contacts GitHub for updates and the models, connectors and websites you use. Optional Remote Control shares chats with paired devices over an encrypted connection. The relay can see connection metadata. Use a local model through Ollama or LM Studio to keep inference on your computer too.",
     },
     {
       question: "How does parallel work happen?",

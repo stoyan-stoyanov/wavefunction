@@ -46,3 +46,20 @@ export const words = {
   /** The key that shortcuts hold, written before the other key: ⌘0 or Ctrl+0. */
   shortcutKey: () => (linux() ? "Ctrl+" : "⌘"),
 };
+
+/** Installation help when the browser doesn't provide a native prompt.
+ * iPads can use the desktop Safari user agent. */
+export function installMenu() {
+  const ua = navigator.userAgent;
+  if (/iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "share";
+  if (/Android/.test(ua)) return "android";
+  if (/Macintosh/.test(ua) && /Safari/.test(ua) && !/Chrome/.test(ua)) return "dock";
+  return "browser";
+}
+
+export function inApp() {
+  return (
+    window.matchMedia("(display-mode: standalone)").matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true
+  );
+}

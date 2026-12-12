@@ -1,3 +1,4 @@
+import { UserBubble, AssistantMessage, CompactionNote, TaskStatus } from "./chat-parts";
 import { Sidebar, TitleEditor } from "./sidebar";
 import { Composer } from "./composer";
 import { AttachmentPreviews } from "./attachment-preview";
@@ -344,9 +345,7 @@ function UserMessage({
       {files?.length ? (
         <AttachmentPreviews className="message-attachments" threadId={threadId} files={files} />
       ) : null}
-      <div className="user-message-bubble">
-        {label ? <p className="mb-1 text-[10px] text-muted-foreground">{label}</p> : null}
-        <div className="whitespace-pre-wrap break-words text-[15px] leading-7">{text}</div>
+      <UserBubble text={text} label={label}>
         {context ? (
           <div className="context-chips">
             {(context.files ?? []).map((file) => (
@@ -359,7 +358,7 @@ function UserMessage({
             ))}
           </div>
         ) : null}
-      </div>
+      </UserBubble>
       <div className="message-actions">
         <MessageTime at={at} />
         {text ? <CopyMessage text={text} label="Copy message" /> : null}
@@ -648,23 +647,6 @@ function HelperRequest({ request, chatId }: { request: HelperPause; chatId: stri
     </div>
   );
 }
-/** Where the conversation was compacted mid-task, and how that went. */
-function CompactionNote({ state, active }: { state: "running" | "done" | "failed"; active: boolean }) {
-  return (
-    <div className="context-compacted" role="status">
-      {state === "running" && active ? <LoaderCircle className="size-3 animate-spin" /> : null}
-      <span>
-        {state === "done"
-          ? "Context compacted"
-          : state === "failed"
-            ? "Compaction failed"
-            : active
-              ? "Compacting the conversation…"
-              : "Compaction stopped"}
-      </span>
-    </div>
-  );
-}
 const RunMessage = memo(function RunMessage({
   run,
   threadId,
@@ -734,6 +716,7 @@ const RunMessage = memo(function RunMessage({
       ) : (
         <UserMessage
           threadId={threadId}
+          label={run.kind === "remote" ? "Remote Control" : undefined}
           text={run.input.display_text ?? run.input.text}
           context={run.input.coding_context}
           files={files.get(run.id)}
@@ -753,11 +736,14 @@ const RunMessage = memo(function RunMessage({
             name={item.label ? "Your answer" : "Steering message"}
             label={
               item.label ??
-              (applied.has(item.id)
-                ? "Steering · Applied"
-                : active
-                  ? "Steering · Pending"
-                  : "Steering · Not applied")
+              ((item.event.payload.coding_context as { source?: string } | undefined)?.source === "remote"
+                ? "Remote Control · "
+                : "") +
+                (applied.has(item.id)
+                  ? "Steering · Applied"
+                  : active
+                    ? "Steering · Pending"
+                    : "Steering · Not applied")
             }
             checkpoint={run.checkpoints?.find(
               (point) => point.kind === "before_steering" && point.event_id === item.id,
@@ -807,29 +793,18 @@ const RunMessage = memo(function RunMessage({
             <RunChecklist events={run.events} active={active} />
           </div>
         ) : (
-          <div
-            className={`agent-message${active || item !== lastMessage ? " agent-progress" : ""}`}
-            role="group"
-            aria-label="Assistant response"
-            key={item.id}
-          >
+          <AssistantMessage progress={active || item !== lastMessage} key={item.id}>
             {item.partial ? <p className="mb-2 text-xs text-muted-foreground">Interrupted response</p> : null}
             <div className="coding-answer">
               <RunReply turn={transcript} text={item.text} streaming={active && !item.complete} />
             </div>
             {item === lastMessage ? details : null}
-          </div>
+          </AssistantMessage>
         ),
       )}
       <div className="agent-message">
         {active && status ? (
-          <span
-            className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
-            role="status"
-            aria-label="Task status"
-          >
-            <LoaderCircle className="size-3 animate-spin" />
-            {status}
+          <TaskStatus status={status}>
             {run.status === "queued" && (
               <Button
                 size="xs"
@@ -840,7 +815,7 @@ const RunMessage = memo(function RunMessage({
                 Cancel
               </Button>
             )}
-          </span>
+          </TaskStatus>
         ) : null}
         {run.error ? (
           <p role="alert" className="run-error">

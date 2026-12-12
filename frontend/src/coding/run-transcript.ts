@@ -89,7 +89,9 @@ export function runTranscript(run: CodingRun): TranscriptItem[] {
               kind: "answer",
               id: event.id,
               at: event.created_at,
-              label: answerLabel(answers.map(([key]) => titles.get(key) ?? key)),
+              label:
+                (payload.source === "remote" ? "Remote Control · " : "") +
+                answerLabel(answers.map(([key]) => titles.get(key) ?? key)),
               text:
                 answers.length === 1
                   ? answers[0][1]

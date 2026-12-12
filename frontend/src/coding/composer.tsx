@@ -1,3 +1,4 @@
+import { SendButton } from "./chat-parts";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -560,19 +561,12 @@ function ComposerBody({
               <Square className="size-3.5 fill-current" />
             </Button>
           ) : null}
-          <button
-            className="send-button"
-            aria-label={action}
-            title={action}
+          <SendButton
+            action={action}
             disabled={blocked || held}
+            sending={sending || held}
             onClick={() => void submit()}
-          >
-            {sending || held ? (
-              <LoaderCircle className="size-4 animate-spin" />
-            ) : (
-              <ArrowUp className="size-4" />
-            )}
-          </button>
+          />
         </div>
       </div>
       <div className="composer-footer">

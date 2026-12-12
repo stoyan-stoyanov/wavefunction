@@ -1097,3 +1097,36 @@ class SensorState(TypedDict):
     error: str | None
     # When the chat's last finished turn was fully reviewed, since the app started.
     reviewed_at: str | None
+
+
+DeviceIcon = Literal["phone", "laptop", "desktop", "tablet"]
+DeviceColor = Literal["blue", "purple", "green", "yellow", "orange", "red", "gray"]
+
+
+class RemoteDevice(TypedDict):
+    id: str
+    name: str
+    icon: DeviceIcon
+    color: DeviceColor
+    last_connected: str | None
+    control: bool
+    temporary: bool
+    all_chats: bool
+    chats: list[str]
+    status: Literal["offline", "ready", "connected"]
+
+
+class RemoteState(TypedDict):
+    enabled: bool
+    active: bool
+    origin: str
+    devices: list[RemoteDevice]
+    pending: str | None
+    code: str | None
+    remember: bool | None
+    ready: bool
+
+
+class RemoteInvitation(TypedDict):
+    id: str
+    qr: str
