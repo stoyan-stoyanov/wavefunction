@@ -27,7 +27,7 @@ PNG = bytes.fromhex(
 @pytest.fixture
 def site(monkeypatch):
     """A web server reached as the public host site.test; 127.0.0.1 itself stays private."""
-    from wavefunction import link_previews, web
+    from wavefunction import web
 
     hits = Counter()
     # Set once the server has its port; never built from the request.
@@ -73,7 +73,6 @@ def site(monkeypatch):
         return await original(url)
 
     monkeypatch.setattr(web, "_assert_public", public)
-    monkeypatch.setattr(link_previews, "PREVIEW_DEADLINE", 0.3)
     yield f"http://site.test:{server.server_port}", hits
     server.shutdown()
     server.server_close()
@@ -130,7 +129,11 @@ async def test_link_cards_are_read_from_a_pages_tags_and_cached(coding, site):
     assert cache.get("old") is None
 
 
-async def test_links_without_a_card_stay_plain_and_private_addresses_are_never_fetched(coding, site):
+async def test_links_without_a_card_stay_plain_and_private_addresses_are_never_fetched(
+    coding, site, monkeypatch
+):
+    from wavefunction import link_previews
+
     client, _, _ = coding
     origin, hits = site
     port = origin.rsplit(":", 1)[1]
@@ -148,11 +151,13 @@ async def test_links_without_a_card_stay_plain_and_private_addresses_are_never_f
     )
     assert private.status_code == 422
     assert hits["/plain"] == hits["/article"] == hits["/photo"] == 0
-    # A server error or a slow page gives up quickly.
     assert await card(f"{origin}/broken") == "none"
-    started = time.monotonic()
-    assert await card(f"{origin}/slow") == "none"
-    assert time.monotonic() - started < 1
+    # Only the slow response exercises a shortened deadline. Other cards use the app's policy.
+    with monkeypatch.context() as slow:
+        slow.setattr(link_previews, "PREVIEW_DEADLINE", 0.3)
+        started = time.monotonic()
+        assert await card(f"{origin}/slow") == "none"
+        assert time.monotonic() - started < 1
     # Only web addresses have cards.
     for url in ("file:///etc/hosts", "javascript:alert(1)"):
         assert (await client.get("/api/coding/link-preview", params={"url": url})).status_code == 422
