@@ -8,6 +8,11 @@ import SwiftUI
     var body: some Scene {
         WindowGroup {
             Root(remote: remote)
+                .task {
+                    if remote.phase == .start, remote.saved?.sessionKey != nil {
+                        remote.unlock()
+                    }
+                }
                 .preferredColorScheme(appearance == "System" ? nil : appearance == "Light" ? .light : .dark)
                 .onChange(of: scene) { _, phase in remote.setActive(phase == .active) }
                 .overlay {
@@ -67,7 +72,6 @@ struct Root: View {
                                 .font(.subheadline).padding().glassEffect().padding()
                         }
                     }
-                    .simultaneousGesture(DragGesture().onEnded { _ in remote.interacted() })
             } else {
                 GeometryReader { frame in
                     ScrollView {
@@ -151,14 +155,19 @@ struct Root: View {
             title("Unlock Wavefunction")
             primary("Use passkey", "person.badge.key") { remote.authorize(once: false) }
             cancel
-        case .connecting, .passkey:
+        case .connecting, .passkey, .suspended:
             title(remote.phase == .passkey ? "Waiting for passkey" : "Connecting…")
             ProgressView()
             cancel
         case .failed(let detail):
             title("Disconnected")
             Text(detail).foregroundStyle(.secondary)
-            primary("Return to Remote", "arrow.uturn.left") { remote.end() }
+            if remote.saved != nil {
+                primary("Sign in with passkey", "person.badge.key", remote.unlock)
+                Button("Scan a new code") { remote.end(); scanner = true }.buttonStyle(.glass)
+            } else {
+                primary("Scan QR code", "qrcode.viewfinder") { remote.end(); scanner = true }
+            }
         case .connected: EmptyView()
         }
     }

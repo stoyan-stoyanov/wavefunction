@@ -34,8 +34,24 @@ The app targets iOS and iPadOS 26 or later and builds for arm64.
    request use device verification. A one-time session can ask you to create
    a passkey on its first approval without saving the pairing.
 
-The app retains one-time credentials and drafts in memory. A suspended app can
-reconnect within the desktop's session limits. Quitting the app ends local access.
+With **Connect once**, the session ends after five minutes without interaction
+or 30 minutes total. Quitting the app ends the one-time connection.
+
+With **Remember this device**, opening or using the app resets a 24-hour
+inactivity timer. You can reopen the app and reconnect during that time without
+a passkey prompt. Background updates do not extend access. After 24 hours of
+inactivity, **Disconnect**, or turning Remote Control off on the Mac, sign in
+with your passkey. Approvals still need a fresh passkey check. Text drafts
+stay in memory during reconnection. Check the chat before retrying an interrupted
+send. The app never resends it automatically.
+
+If you see **Disconnected**, tap **Sign in with passkey** or scan a new QR code.
+
+In **Projects**, live helpers appear under the chat that started them. Tap a
+helper to read its conversation. The desktop archives finished helpers and
+brings them back for follow-up work. Choose **… → Show archived** beside the
+project name to see that history. Choose **Show active** to return.
+Answer requests and approve actions in the parent chat.
 
 ## View and save chat content
 
@@ -49,8 +65,9 @@ screenshot. It collapses beside the message button when the task finishes and
 sits above the input while you write. Tap the header to expand or collapse it.
 Screen frames are preview-only. Private takeover and desktop controls stay on the Mac.
 
-Tap a file or image to preview or share it. Tap its download arrow to save the
-original in Files. Sent attachments, generated images and linked files travel over
+Tap a file, image or diagram to preview it. The app shows the thumbnail while
+the original loads and reuses recent originals within that chat. Use **Share** to
+send the original or choose **Save to Files**. Sent attachments, generated images and linked files travel over
 the paired connection. Local files must be in the same granted chat folder used
 by the task. For web images the Mac contacts the public image
 host. If a file has changed on the Mac, refresh the chat and try again.
@@ -79,6 +96,13 @@ Building locally does not publish this file. Until the association is live, test
 **Connect once**.
 
 ## Developer checks
+
+Check helper cleanup and archive visibility offline from the repository root.
+
+```sh
+swiftc ios/Wavefunction/Models.swift ios/Tests/Sidebar.swift -o "$TMPDIR/WavefunctionSidebarTest"
+"$TMPDIR/WavefunctionSidebarTest"
+```
 
 The offline channel tests use the desktop's Python environment in `backend/.venv`.
 With the repo's backend dependencies installed and Go on PATH, run from the repo root

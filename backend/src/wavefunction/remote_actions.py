@@ -286,9 +286,7 @@ def transcript(
             continue
         data = row["input"]
         start = len(messages)
-        messages.append(
-            {"role": "user", "text": excerpt(str(data.get("display_text") or data.get("text") or ""), 4000)}
-        )
+        messages.append({"role": "user", "text": str(data.get("display_text") or data.get("text") or "")})
         if media:
             messages[-1]["_uploads"] = data.get("initial_reference_files", data.get("reference_files", []))
         events = repo.list_run_events(
@@ -338,18 +336,18 @@ def transcript(
                     text = "\n\n".join(
                         f"{labels.get(key, 'Answer')}\n{value}" for key, value in answers.items()
                     )
-                    messages.append({"role": "user", "text": excerpt(text, 8000)})
+                    messages.append({"role": "user", "text": text})
                 continue
             text = str(payload.get("display_text") or payload.get("text") or "")
             if kind == "assistant_delta":
                 if messages[-1]["role"] != "stream":
                     messages.append({"role": "stream", "text": ""})
-                messages[-1]["text"] = (messages[-1]["text"] + text)[-8000:]
+                messages[-1]["text"] += text
             else:
                 if kind == "assistant_message" and messages[-1]["role"] == "stream":
                     messages.pop()
                 role = "user" if kind == "steering_requested" else "assistant"
-                messages.append({"role": role, "text": excerpt(text, 8000)})
+                messages.append({"role": role, "text": text})
                 if media and role == "user":
                     messages[-1]["_uploads"] = payload.get("reference_files", [])
         if media:

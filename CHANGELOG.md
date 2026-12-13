@@ -4,9 +4,16 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-13
+
 ### Changed
 
-- [Remote Control on the web](https://remote.wavefunction.si) restores your chat and draft after passkey verification. Follow live helpers, preview and share files, and choose which task alerts to receive. ([#114](https://github.com/stoyan-stoyanov/wavefunction/pull/114))
+- Open or use Remote Control to stay signed in on a remembered device for another 24 hours. Disconnect still locks it immediately. ([#115](https://github.com/stoyan-stoyanov/wavefunction/pull/115))
+- [Remote Control on the web](https://remote.wavefunction.si) restores your chat and draft after a connection drops. Follow live helpers, preview and share files, and choose which task alerts to receive. ([#114](https://github.com/stoyan-stoyanov/wavefunction/pull/114))
+
+### Fixed
+
+- Read long messages in full on the web and iPhone, including code blocks and links at the end of a reply. ([#115](https://github.com/stoyan-stoyanov/wavefunction/pull/115))
 
 ## 0.10.0 - 2026-12-13
 

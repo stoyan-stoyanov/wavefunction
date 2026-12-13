@@ -29,7 +29,7 @@ const bytes = (str) =>
 const importKey = (str) =>
   crypto.subtle.importKey(
     "raw",
-    bytes(str),
+    typeof str === "string" ? bytes(str) : str,
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign", "verify"],
@@ -44,6 +44,8 @@ let socket,
   timer,
   settled,
   sequence = 0;
+let longChats = false;
+let interacted = false;
 let active = true;
 let once = false;
 let saved = false;
@@ -101,13 +103,30 @@ function store(value) {
   });
 }
 function resetTimer() {
-  if (!active || !once || document.hidden) return;
+  if (!active || document.hidden) return;
+  if (!once) {
+    interacted = true;
+    return;
+  }
   idleUntil = Date.now() + 300000;
   clearTimeout(timer);
   timer = setTimeout(expire, 300000);
 }
 function expire() {
   finish("Disconnected", "Scan a new code to connect again.");
+}
+
+function lock() {
+  if (device?.sessionID) {
+    const { route, pin, key } = device;
+    store({ route, pin, key }).catch(() => {});
+  }
+  finish(
+    once ? "Disconnected" : "Remote locked",
+    once
+      ? "Scan a new code to connect again."
+      : "Your tasks can keep running on the desktop.",
+  );
 }
 
 function finish(
@@ -135,7 +154,7 @@ function finish(
   reconnecting = autoUnlock = false;
   pair = null;
   guestUntil = idleUntil = undefined;
-  once = false;
+  once = interacted = longChats = false;
   phase = "disconnected";
   function restart(scanCode) {
     if (active) return;
@@ -170,11 +189,7 @@ function recover() {
     restore = ui.suspend();
     ui = null;
     autoUnlock = true;
-    gate(
-      "Reconnecting…",
-      "",
-      button("Disconnect", () => finish()),
-    );
+    gate("Reconnecting…", "", button("Disconnect", lock));
   }
   // Drop any outstanding operation. Refreshing state is safe, resending a
   // message, answer, or stop after an ambiguous disconnect is not.
@@ -193,7 +208,11 @@ async function rpc(message) {
     return;
   }
   return new Promise((resolve) => {
-    const deadline = setTimeout(recover, message.op === "ping" ? 4500 : 15000);
+    const large = message.op === "chat" && longChats;
+    const deadline = setTimeout(
+      recover,
+      message.op === "ping" ? 4500 : large ? 100000 : 15000,
+    );
     settled = (result) => {
       clearTimeout(deadline);
       settled = null;
@@ -218,7 +237,13 @@ async function rpc(message) {
             : undefined),
       );
     };
-    send(JSON.stringify({ ...message, id: ++sequence }));
+    const request = { ...message, id: ++sequence };
+    if (large) request.longChats = true;
+    if (device.sessionID && interacted) {
+      request.active = true;
+      interacted = false;
+    }
+    send(JSON.stringify(request));
   });
 }
 
@@ -235,7 +260,8 @@ function checkConnection() {
   }
   if (phase !== "chat") return;
   if (socket.readyState !== WebSocket.OPEN) return recover();
-  if (!once && Date.now() - sessionStarted >= 1800000) return recover();
+  if (!once && !device.sessionID && Date.now() - sessionStarted >= 1800000)
+    return recover();
   if (!settled && Date.now() - lastExchange >= (guestUntil ? 3500 : 25000)) {
     ping = rpc({ op: "ping" }).finally(() => {
       ping = null;
@@ -289,7 +315,8 @@ async function credentialFor(data) {
 async function passkey(data) {
   const connection = socket;
   const credential = await credentialFor(data);
-  if (active && socket === connection) send(JSON.stringify({ credential }));
+  if (active && socket === connection)
+    send(JSON.stringify({ credential, remember: data.rolling }));
 }
 
 async function verifiedRequest(message) {
@@ -355,7 +382,12 @@ function chooseAccess(data) {
       "Pair this device",
       "",
       button("Remember this device", authenticate, "primary"),
-      node("small", "Use a passkey next time."),
+      node(
+        "small",
+        data.rolling
+          ? "Use a passkey after 24 hours of inactivity."
+          : "Use a passkey next time.",
+      ),
       button("Connect once", () => {
         if (phase !== "choose") return;
         phase = "compare";
@@ -375,8 +407,21 @@ function chooseAccess(data) {
   }
 }
 
-function openChats() {
+async function saveSession(paired, data, ws) {
+  const next = { route: paired.route, pin: paired.pin, key: paired.key };
+  if (data.sessionID) {
+    next.sessionID = data.sessionID;
+    next.sessionKey = await importKey(
+      Uint8Array.fromBase64(data.sessionKey, { alphabet: "base64url" }),
+    );
+  }
+  if (active && socket === ws) await store(next);
+  return next;
+}
+
+function openChats(data) {
   if (!active) return;
+  longChats = data.longChats === true;
   phase = "chat";
   sequence = 0;
   sessionStarted = lastExchange = Date.now();
@@ -388,24 +433,16 @@ function openChats() {
     return;
   }
   main.className = "";
-  const exit = () =>
-    finish(
-      once ? "Disconnected" : "Remote locked",
-      once
-        ? "Scan a new code to connect again."
-        : "Your tasks can keep running on the desktop.",
-    );
-  if (once)
-    for (const event of ["pointerdown", "keydown", "wheel"])
-      window.addEventListener(event, resetTimer, {
-        passive: true,
-        capture: true,
-      });
-  resetTimer();
+  for (const event of ["pointerdown", "keydown", "wheel"])
+    window.addEventListener(event, resetTimer, {
+      passive: true,
+      capture: true,
+    });
+  if (once) resetTimer();
   // Keep a quiet session alive without extending one-time access.
   clearInterval(heartbeat);
   heartbeat = setInterval(checkConnection, guestUntil ? 4000 : 30000);
-  ui = workspace(main, verifiedRequest, once, exit, restore);
+  ui = workspace(main, verifiedRequest, once, lock, restore);
   restore = undefined;
 }
 
@@ -414,7 +451,12 @@ async function receive(data, ws) {
   if (data.closed) {
     // An explicit stop or revocation clears everything immediately. A saved
     // session reaching the desktop's 30-minute limit needs a fresh passkey.
-    if (!once && phase === "chat" && Date.now() - sessionStarted >= 1799000)
+    if (
+      !once &&
+      !device.sessionID &&
+      phase === "chat" &&
+      Date.now() - sessionStarted >= 1799000
+    )
       return recover();
     return finish();
   }
@@ -442,7 +484,7 @@ async function receive(data, ws) {
     data.resumed &&
     data.unlocked
   ) {
-    openChats();
+    openChats(data);
   } else if (
     phase === "verify" &&
     !once &&
@@ -455,7 +497,18 @@ async function receive(data, ws) {
         "Update Wavefunction on your computer and reload this page.",
       );
     }
-    chooseAccess(data);
+    if (!pair && device.sessionKey && data.sessionID === device.sessionID) {
+      const resumeProof = hex(
+        await crypto.subtle.sign(
+          "HMAC",
+          device.sessionKey,
+          utf8("wavefunction/resume/" + data.challenge),
+        ),
+      );
+      if (!active || socket !== ws) return;
+      phase = "unlock";
+      send(JSON.stringify({ resumeProof }));
+    } else chooseAccess(data);
   } else if (phase === "compare" && data.compare) {
     phase = "pairing";
     gate(
@@ -471,7 +524,7 @@ async function receive(data, ws) {
       device = { route: data.resume, pin: device.pin, key };
       guestUntil = Date.now() + 1800000;
     }
-    openChats();
+    openChats(data);
   } else if (phase === "pairing" && !once && data.paired) {
     phase = "saving";
     const paired = {
@@ -479,13 +532,13 @@ async function receive(data, ws) {
       pin: device.pin,
       key: await importKey(data.secret),
     };
-    await store(paired);
+    const next = await saveSession(paired, data, ws);
     if (!active || socket !== ws) return;
-    device = paired;
+    device = next;
     saved = true;
     if (data.unlocked) {
       if (socket.readyState !== WebSocket.OPEN) return finish();
-      openChats();
+      openChats(data);
     } else {
       active = false;
       socket.close();
@@ -496,7 +549,12 @@ async function receive(data, ws) {
       );
     }
   } else if (phase === "unlock" && data.unlocked) {
-    openChats();
+    if (data.sessionID !== device.sessionID) {
+      const next = await saveSession(device, data, ws);
+      if (!active || socket !== ws) return;
+      device = next;
+    }
+    openChats(data);
   } else if (phase === "chat" && settled) {
     const done = settled;
     settled = null;
@@ -566,7 +624,7 @@ function joinRelay(status) {
       clearTimeout(waiting);
       if (!current() || socket !== ws) return;
       if (
-        (!joined && (event.code === 4404 || event.code === 1006)) ||
+        (!joined && [4404, 1005, 1006].includes(event.code)) ||
         (reconnecting && ["joining", "proof", "verify"].includes(phase))
       )
         return retry();
@@ -676,11 +734,13 @@ async function boot() {
   }
   if (stored) {
     device = stored;
+    interacted = !document.hidden;
     return connect();
   }
   offerScan();
 }
-function foreground() {
+function foreground(event) {
+  if (!document.hidden && event.type !== "online") interacted = true;
   if ((!ui && !reconnecting) || document.hidden || !active) return;
   if (!once && phase === "chat" && Date.now() - lastExchange >= 120000)
     return recover();
@@ -688,7 +748,11 @@ function foreground() {
   if (active && phase === "chat") ui.refresh();
 }
 window.addEventListener("pagehide", (event) => {
-  if (!event.persisted) finish();
+  if (!event.persisted) {
+    // Closing the page only ends one-time access. Keep a remembered session.
+    if (!once) phase = "leaving";
+    finish();
+  }
 });
 window.addEventListener("pageshow", foreground);
 window.addEventListener("online", foreground);

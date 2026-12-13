@@ -129,7 +129,7 @@ func (c *channel) authenticate(stream net.Conn, pin, secret []byte) error {
 		return m.Sum(nil)
 	}
 	c.lines = bufio.NewScanner(c.conn)
-	c.lines.Buffer(nil, 384*1024)
+	c.lines.Buffer(nil, 16<<20)
 	var hello struct{ Proof string }
 	if !c.lines.Scan() || json.Unmarshal(c.lines.Bytes(), &hello) != nil {
 		return errors.New("missing proof")

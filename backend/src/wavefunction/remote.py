@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import secrets
+import time
 from contextlib import suppress
 from tempfile import NamedTemporaryFile
 from typing import Literal
@@ -120,6 +121,8 @@ class Remote:
                 self.resume()
             else:
                 self.active = False
+                for device in self.devices.values():
+                    device.pop("session", None)
                 try:
                     self.persist_restriction()
                 finally:
@@ -288,7 +291,7 @@ class Remote:
                     channel = Channel(socket, ctx)
                     async with asyncio.timeout(15):
                         await channel.handshake(device["secret"])
-                    welcome: dict = {"unlocked": True}
+                    welcome: dict = {"unlocked": True, "longChats": True}
                     if invitation is not None and self.temporary.get(did) is device:
                         # Only the confirmed tab has the new secret. The QR and
                         # remembered devices can never use this path.
@@ -337,7 +340,12 @@ class Remote:
                     self.connected.add(did)
                     dropped = False
                     try:
-                        async with asyncio.timeout(1800):
+                        # A saved session is only returned after WebAuthn or
+                        # a successful proof on this fresh, pinned channel.
+                        session = device.get("session")
+                        if session:
+                            welcome.update(sessionID=session["id"], sessionKey=session["key"])
+                        async with asyncio.timeout(None if session else 1800):
                             await channel.send(welcome)
                             await self.serve(channel, did, device)
                     except Exception:
@@ -379,13 +387,18 @@ class Remote:
             delay = min(delay * 2, 30)
 
     async def serve(self, channel, did, device):
+        from .remote_channel import SESSION_SECONDS
+
         sequence = 0
+        saved_until = 0.0
         media = Media()
         session = ControlSession(self.origin)
         while self.active:
-            request = await asyncio.wait_for(
-                channel.read(), timeout=session.read_timeout(did in self.temporary)
-            )
+            access = device.get("session")
+            timeout = session.read_timeout(did in self.temporary)
+            if access:
+                timeout = min(timeout, access["until"] - time.time())
+            request = await asyncio.wait_for(channel.read(), timeout=timeout)
             sequence += 1
             if (
                 not self.active
@@ -393,19 +406,32 @@ class Remote:
                 or request.pop("id", None) != sequence
             ):
                 return
+            if access:
+                now = time.time()
+                if now >= access["until"]:
+                    return
+                # Background traffic and automatic socket retries are not activity.
+                if request.pop("active", False) is True:
+                    access["until"] = now + SESSION_SECONDS
+                    if access["until"] - saved_until >= 60:
+                        self.save(self.devices)
+                        saved_until = access["until"]
             if request == {"op": "disconnect"}:
+                if device.pop("session", None):
+                    self.save(self.devices)
                 return
             if request == {"op": "ping"}:
                 await channel.send({"pong": True})
                 continue
             try:
+                long_chat = request.get("op") == "chat" and request.pop("longChats", False) is True
                 counter = device.get("counter")
                 result = await dispatch(self.services, device, request, media, session)
                 if self.devices.get(did) is device and device.get("counter") != counter:
                     self.save(self.devices)
             except (KeyError, ValueError, RuntimeError, OSError):
                 result = {"error": "Action unavailable. Refresh or check this chat on the desktop."}
-            await channel.send(result)
+            await channel.send(result, transcript=long_chat)
             await asyncio.sleep(0.12)
 
 

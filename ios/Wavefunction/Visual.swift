@@ -1,6 +1,5 @@
 #if os(iOS)
 import SwiftUI
-import UniformTypeIdentifiers
 import WebKit
 
 struct Visual: Equatable {
@@ -21,53 +20,29 @@ struct Visual: Equatable {
     var title: String { format == "mmd" ? "Diagram" : format.uppercased() + " preview" }
 }
 
-private struct SourceDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.data] }
-    let data: Data
-    init(_ text: String) { data = Data(text.utf8) }
-    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
-    }
-}
-
 struct InlineVisual: View {
     let visual: Visual
     @State private var expanded = false
-    @State private var save = false
-    @State private var error: String?
+    @State private var visible = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Label(visual.title, systemImage: "chart.xyaxis.line").font(.subheadline.weight(.medium))
-                Spacer()
-                Button { save = true } label: {
-                    Label("Save to Files", systemImage: "arrow.down.circle")
-                        .labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(Rectangle())
+        Button { expanded = true } label: {
+            VStack(spacing: 0) {
+                HStack {
+                    Label(visual.title, systemImage: "chart.xyaxis.line")
+                    Spacer()
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").foregroundStyle(.secondary)
                 }
-                Button { expanded = true } label: {
-                    Label("Expand", systemImage: "arrow.up.left.and.arrow.down.right")
-                        .labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-            }.padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 3)
-            VisualView(visual: visual).frame(height: 240).allowsHitTesting(false)
-                .overlay { Color.clear.contentShape(Rectangle()).onTapGesture { expanded = true } }
-            if let error { Text(error).font(.caption).padding() }
-        }
-        .background(.quaternary.opacity(0.65)).clipShape(.rect(cornerRadius: 16))
-        .sheet(isPresented: $expanded) {
-            NavigationStack {
-                VisualView(visual: visual, expanded: true)
-                    .navigationTitle(visual.title).navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("Done") { expanded = false } }
+                .font(.subheadline.weight(.medium)).padding(14)
+                Color.clear.frame(height: 240)
+                    .overlay { if visible { VisualView(visual: visual).allowsHitTesting(false) } }
+                    .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
             }
+            .background(.quaternary.opacity(0.65)).clipShape(.rect(cornerRadius: 16))
+            .contentShape(Rectangle())
         }
-        .fileExporter(isPresented: $save, document: SourceDocument(visual.text),
-                      contentType: UTType(filenameExtension: visual.format) ?? .data,
-                      defaultFilename: "Wavefunction.\(visual.format)") { result in
-            if case .failure(let failure) = result { error = failure.localizedDescription }
-        }
+        .buttonStyle(.plain).accessibilityLabel(visual.title)
+        .sheet(isPresented: $expanded) { FileSheet(visual: visual) }
     }
 }
 

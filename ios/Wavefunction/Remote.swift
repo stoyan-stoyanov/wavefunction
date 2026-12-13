@@ -3,7 +3,7 @@ import Observation
 
 @MainActor @Observable final class Remote {
     enum Phase: Equatable {
-        case start, connecting, choice, unlock, passkey, compare(String), connected, failed(String)
+        case start, connecting, choice, unlock, passkey, compare(String), connected, suspended, failed(String)
     }
     private(set) var phase = Phase.start
     private(set) var saved: Pairing?
@@ -14,6 +14,7 @@ import Observation
     private(set) var refreshing = false
     private(set) var generation = 0
     var drafts: [String: String] = [:]
+    var selectedChat: String?
     var notice: String?
     #if os(iOS)
     let alerts = TaskAlerts()
@@ -26,6 +27,8 @@ import Observation
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var heartbeat: Task<Void, Never>?
     @ObservationIgnored private var sequence = 0
+    @ObservationIgnored private var touched = false
+    @ObservationIgnored private var longChats = false
     @ObservationIgnored private var lastInput = Date()
     @ObservationIgnored private var lastResponse = Date()
     @ObservationIgnored private var sessionEnd = Date()
@@ -44,6 +47,7 @@ import Observation
     }
 
     func unlock() {
+        touched = true
         if let saved { begin(saved, fresh: false) }
     }
 
@@ -80,16 +84,27 @@ import Observation
                     guard channel === link else { return }
                     if resume {
                         guard first.resumed == true, first.unlocked == true else { throw LinkError.closed }
-                        open(link, resuming: true)
+                        open(link, reply: first, resuming: true)
                         return
                     }
                     guard first.challenge != nil, first.protocol == 1,
                           fresh ? first.once == true && first.credential == nil : first.credential != nil
                     else { throw LinkError.invalid }
                     pairing = device
+                    if !fresh, let proof = device.resumeProof(for: first) {
+                        let reply = try await link.exchange(Channel.encode(["resumeProof": proof])).verifiedReply()
+                        guard channel === link else { return }
+                        guard reply.unlocked == true, reply.sessionID == device.sessionID else { throw LinkError.invalid }
+                        guest = false
+                        open(link, reply: reply, resuming: true)
+                        return
+                    }
                     hello = first
                     phase = fresh ? .choice : .unlock
-                    if !fresh { authorize(once: false) }
+                    if !fresh {
+                        if foreground { authorize(once: false) }
+                        else { suspend() }
+                    }
                     return
                 } catch {
                     link.close()
@@ -118,6 +133,7 @@ import Observation
             if !once {
                 do {
                     body = ["credential": try await passkeys.credential(hello)]
+                    if hello.rolling == true { body["remember"] = true }
                 } catch {
                     guard channel === link else { return }
                     phase = fresh ? .choice : .unlock
@@ -139,25 +155,32 @@ import Observation
                           reply.unlocked == true,
                           let rotated = Pairing(route: route, pin: device.pin, secret: key)
                     else { throw LinkError.invalid }
-                    if !once {
-                        try DeviceStore.save(rotated)
-                        saved = rotated
-                    }
                     pairing = rotated
                 }
                 guard reply.unlocked == true else { throw LinkError.invalid }
+                if !once, var current = pairing {
+                    current.sessionID = reply.sessionID
+                    current.sessionKey = reply.sessionKey
+                    try DeviceStore.save(current)
+                    pairing = current
+                    saved = current
+                }
                 guest = once
-                open(link, resuming: false)
+                open(link, reply: reply, resuming: false)
             } catch {
                 if channel === link { end(error.localizedDescription) }
             }
         }
     }
 
-    private func open(_ link: Channel, resuming: Bool) {
+    private func open(_ link: Channel, reply: Reply, resuming: Bool) {
         hello = nil
         sequence = 0
-        if !resuming {
+        longChats = reply.longChats == true
+        // The desktop owns the inactivity deadline across channels and app launches.
+        if reply.sessionID != nil {
+            sessionEnd = .distantFuture
+        } else if !resuming {
             lastInput = Date()
             sessionEnd = Date().addingTimeInterval(1800)
         }
@@ -176,16 +199,45 @@ import Observation
     }
 
     func interacted() {
-        if phase == .connected { lastInput = Date() }
+        guard phase == .connected, foreground else { return }
+        if guest { lastInput = Date() }
+        else { touched = true }
     }
 
-    private var expired: Bool { Date() >= sessionEnd || Date().timeIntervalSince(lastInput) >= 300 }
+    private var expired: Bool { Date() >= sessionEnd || (guest && Date().timeIntervalSince(lastInput) >= 300) }
+
+    // Keep only navigation and drafts while authenticating the replacement channel.
+    private func suspend() {
+        phase = .suspended
+        channel?.close()
+        channel = nil
+        heartbeat?.cancel()
+        passkeys.cancel()
+        hello = nil
+        listingID = UUID()
+        refreshing = false
+        projects = []
+        notice = nil
+    }
+
+    private func renewSession() {
+        guard !guest, let saved, pairing == saved else {
+            end("Session expired. Connect again to continue.")
+            return
+        }
+        suspend()
+        if foreground { begin(saved, fresh: false) }
+    }
 
     func setActive(_ active: Bool) {
+        if active && !foreground { touched = true }
         foreground = active
-        guard active, phase == .connected else { return }
-        if expired {
-            end("Session expired. Connect again to continue.")
+        guard active else { return }
+        if phase == .suspended { unlock(); return }
+        guard phase == .connected else { return }
+        // The desktop closes a silent remembered channel after two minutes.
+        if expired || (!guest && Date().timeIntervalSince(lastResponse) >= 120) {
+            renewSession()
         } else if reconnecting, channel == nil, let pairing {
             begin(pairing, fresh: false, resume: true)
         } else {
@@ -194,7 +246,7 @@ import Observation
     }
 
     private func checkConnection() async {
-        if expired { end("Session expired. Connect again to continue."); return }
+        if expired { renewSession(); return }
         guard !reconnecting, outstanding == 0,
               Date().timeIntervalSince(lastResponse) > (guest ? 3 : 20) else { return }
         _ = try? await request(["op": "ping"])
@@ -202,17 +254,21 @@ import Observation
 
     func request(_ body: [String: Any]) async throws -> Data {
         guard let link = channel, phase == .connected, !reconnecting else { throw CancellationError() }
-        if expired { end("Session expired. Connect again to continue."); throw CancellationError() }
+        if expired { renewSession(); throw CancellationError() }
         var command = body
         command["id"] = sequence + 1
         let ping = body["op"] as? String == "ping"
+        let large = longChats && body["op"] as? String == "chat"
+        if large { command["longChats"] = true }
+        if touched && pairing?.sessionID != nil { command["active"] = true }
         // Reject an oversize message before consuming a request number.
         let encoded = try Channel.encode(command)
+        if command["active"] != nil { touched = false }
         sequence += 1
         outstanding += 1
         defer { if channel === link { outstanding -= 1 } }
         do {
-            let data = try await link.exchange(encoded, seconds: ping ? 5 : 15)
+            let data = try await link.exchange(encoded, seconds: ping ? 5 : (large ? 100 : 15))
             guard channel === link else { throw CancellationError() }
             lastResponse = Date()
             _ = try data.verifiedReply()
@@ -220,7 +276,10 @@ import Observation
         } catch {
             guard channel === link else { throw CancellationError() }
             if case LinkError.refused = error { throw error }
-            if case LinkError.offline = error, guest, let pairing, !expired {
+            if case LinkError.offline = error, !guest {
+                // The peer may have received the request. Never replay it.
+                renewSession()
+            } else if case LinkError.offline = error, guest, let pairing, !expired {
                 reconnecting = true
                 link.close()
                 channel = nil
@@ -307,7 +366,8 @@ import Observation
                 offset = next
             }
             supportsMedia = pages.first?.media == true
-            projects = Listing.group(pages)
+            let updated = Listing.group(pages)
+            if updated != projects { projects = updated }
             #if os(iOS)
             alerts.supported = pages.first?.notifications == true
             #endif
@@ -319,6 +379,18 @@ import Observation
     func end(_ reason: String? = nil) {
         let link = channel
         let disconnect = reason == nil && phase == .connected && !reconnecting
+        if reason == nil, !guest, var current = saved, current == pairing, current.sessionID != nil {
+            current.sessionID = nil
+            current.sessionKey = nil
+            do {
+                try DeviceStore.save(current)
+                saved = current
+            } catch {
+                notice = error.localizedDescription
+                return
+            }
+        }
+        touched = false
         let next = sequence + 1
         channel = nil
         if disconnect, let link {
@@ -340,6 +412,7 @@ import Observation
         projects = []
         supportsMedia = false
         drafts = [:]
+        selectedChat = nil
         pairing = nil
         hello = nil
         guest = false

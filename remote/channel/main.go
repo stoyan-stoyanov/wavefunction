@@ -133,7 +133,7 @@ func connect(pin string, socket, onOpen, onData js.Value) {
 	}()
 	onOpen.Invoke(send, hex.EncodeToString(binding))
 	scanner := bufio.NewScanner(client)
-	scanner.Buffer(nil, 384*1024)
+	scanner.Buffer(nil, 16<<20)
 	for scanner.Scan() {
 		onData.Invoke(scanner.Text())
 	}

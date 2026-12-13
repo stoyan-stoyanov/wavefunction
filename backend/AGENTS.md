@@ -1,6 +1,6 @@
 # Wavefunction engine (backend)
 
-Python 3.12, FastAPI and LangGraph. Read the root [AGENTS.md](../AGENTS.md) first; [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) follows one task through the system.
+Python 3.12, FastAPI and LangGraph. Read [AGENTS.md](../AGENTS.md), then [task flow](../docs/ARCHITECTURE.md).
 
 ## Where things are (`src/wavefunction/`)
 
@@ -21,7 +21,7 @@ Python 3.12, FastAPI and LangGraph. Read the root [AGENTS.md](../AGENTS.md) firs
 | API response shapes | `responses.py` (the `response_model` of each route) | `conftest.py` checks every response against its model |
 | What the model reads | assembled by `agent_factory.py`, `local_coding.py`, `toolkit.py`; committed in `tests/fixtures/prompt_surface/default_chat.md` | `test_prompt_surface.py` |
 
-The tests drive the HTTP API, so find a behavior's tests by its route or name, not by imports: `rg -l "/fork" tests/`.
+Find HTTP tests by route or name with `rg -l "/fork" tests/`.
 
 ## Testing
 
@@ -39,6 +39,7 @@ The tests drive the HTTP API, so find a behavior's tests by its route or name, n
 - Real accounts, the Keychain, credentials and user repositories stay out of ordinary tests.
 - Live connector checks (`npm run test:connectors:live`) are opt-in and never use real account mutations as fixtures.
 - `HTTPServer` hostname lookup can stall 35 s on macOS CI. `conftest.py` stubs `socket.getfqdn`, the OAuth callback skips it and test subprocesses use `socketserver`.
+- Match chat byte limits across Python and both Go scanners.
 - Remote uses `_send(source="remote", message_files=…)`. Keep legacy `folder_grants`.
 - Edit devices in place. Never persist guests.
 - Passkey prompts pause guest pings. Honor the challenge deadline.
