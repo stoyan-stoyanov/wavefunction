@@ -401,7 +401,7 @@ struct Conversation: View {
         GlassEffectContainer {
             HStack {
                 if data.canStop { stop(data) }
-                glassButton("Message Wavefunction", icon: "square.and.pencil", diameter: 56) {
+                glassButton("Message Wavefunction", icon: "square.and.pencil", diameter: Workspace.bottomControlHeight) {
                     showComposer = true
                     if !data.canWrite { Task { await refresh() } }
                 }

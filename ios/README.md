@@ -47,8 +47,10 @@ send. The app never resends it automatically.
 If you see **Disconnected**, tap **Sign in with passkey** or scan a new QR code.
 
 In **Projects**, live helpers appear under the chat that started them. Tap a
-helper to read its conversation. The branch button next to its parent shows
-past helpers. Answer requests and approve actions in the parent chat.
+helper to read its conversation. The desktop archives finished helpers and
+brings them back for follow-up work. Choose **… → Show archived** beside the
+project name to see that history. Choose **Show active** to return.
+Answer requests and approve actions in the parent chat.
 
 ## View and save chat content
 
@@ -93,6 +95,13 @@ Building locally does not publish this file. Until the association is live, test
 **Connect once**.
 
 ## Developer checks
+
+Check helper cleanup and archive visibility offline from the repository root.
+
+```sh
+swiftc ios/Wavefunction/Models.swift ios/Tests/Sidebar.swift -o "$TMPDIR/WavefunctionSidebarTest"
+"$TMPDIR/WavefunctionSidebarTest"
+```
 
 The offline channel tests use the desktop's Python environment in `backend/.venv`.
 With the repo's backend dependencies installed and Go on PATH, run from the repo root

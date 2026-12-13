@@ -31,7 +31,7 @@ struct ComputerDock<Controls: View>: View {
             controls().frame(maxWidth: stacked ? .infinity : nil, alignment: .trailing)
         }
         .frame(maxWidth: stacked ? 790 : .infinity, alignment: .trailing)
-        .padding(.horizontal, composing ? 12 : 20).padding(.bottom, composing ? 8 : 12)
+        .padding(.horizontal, composing ? 12 : 20).padding(.bottom, composing ? 8 : 0)
         .onChange(of: owner) { expandedOverride = nil }
         .onChange(of: data.computerActive) { expandedOverride = nil }
     }
@@ -75,7 +75,7 @@ private struct ScreenPanel: View {
                         .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                 }
                 .padding(.leading, expanded ? 15 : 10).padding(.trailing, 16)
-                .frame(height: expanded ? 50 : 56)
+                .frame(height: expanded ? 50 : Workspace.bottomControlHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

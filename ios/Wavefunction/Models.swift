@@ -7,6 +7,35 @@ struct Project: Decodable, Identifiable, Equatable {
     var icon_color: String?
     var chats: [Chat] = []
     enum CodingKeys: CodingKey { case id, name, icon, icon_color }
+
+    func sidebar(viewing: String?, filter: String) -> (active: [Chat], archived: [Chat]) {
+        // A finished helper is archived independently of its parent. Classify
+        // descendants before applying search, which can hide their parent.
+        let byID = Dictionary(uniqueKeysWithValues: chats.map { ($0.id, $0) })
+        let children = Dictionary(grouping: chats, by: \.parent_thread_id)
+        var hidden = Set<String>()
+        var pending = chats.filter(\.archived)
+        while let chat = pending.popLast() {
+            if hidden.insert(chat.id).inserted {
+                pending.append(contentsOf: children[chat.id] ?? [])
+            }
+        }
+        func withParents(_ ids: [String]) -> Set<String> {
+            var result = Set<String>()
+            for id in ids {
+                var current = byID[id]
+                while let chat = current, result.insert(chat.id).inserted {
+                    current = chat.parent_thread_id.flatMap { byID[$0] }
+                }
+            }
+            return result
+        }
+        let viewingPath = withParents(viewing.map { [$0] } ?? [])
+        let matches = filter.isEmpty ? chats : chats.filter { $0.title.localizedCaseInsensitiveContains(filter) }
+        let archive = withParents(matches.filter { hidden.contains($0.id) }.map(\.id))
+        let active = matches.filter { !hidden.contains($0.id) || viewingPath.contains($0.id) }
+        return (active, chats.filter { archive.contains($0.id) })
+    }
 }
 
 struct Chat: Decodable, Identifiable, Hashable {

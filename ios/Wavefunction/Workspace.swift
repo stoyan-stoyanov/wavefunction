@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct Workspace: View {
+    static let bottomControlHeight: CGFloat = 56
+
     private enum Page: Hashable {
         case chat(String)
         case settings
@@ -43,8 +45,9 @@ struct Workspace: View {
                 }
                 ForEach(remote.projects) { project in
                     let match = search.isEmpty || project.name.localizedCaseInsensitiveContains(search)
-                    let chats = project.chats.filter { match || $0.title.localizedCaseInsensitiveContains(search) }
-                    if match || !chats.isEmpty { group(project, chats) }
+                    if match || project.chats.contains(where: { $0.title.localizedCaseInsensitiveContains(search) }) {
+                        group(project, filter: match ? "" : search)
+                    }
                 }
                 if remote.projects.isEmpty && !remote.refreshing {
                     ContentUnavailableView("No projects", systemImage: "folder", description: Text("Open a project on your computer."))
@@ -80,7 +83,7 @@ struct Workspace: View {
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
                     }
-                    .frame(minHeight: 48).contentShape(Rectangle())
+                    .frame(minHeight: Self.bottomControlHeight).contentShape(Rectangle())
                     .padding(.horizontal, 20)
                 }
                 .buttonStyle(.plain)
@@ -178,30 +181,38 @@ struct Workspace: View {
         .listRowSeparator(.hidden)
     }
 
-    @ViewBuilder private func group(_ project: Project, _ chats: [Chat]) -> some View {
+    @ViewBuilder private func group(_ project: Project, filter: String) -> some View {
+        let sidebar = project.sidebar(viewing: remote.selectedChat, filter: filter)
+        let showArchive = !sidebar.archived.isEmpty && archived.contains(project.id)
         HStack(spacing: 9) {
             Image(systemName: project.symbol).foregroundStyle(project.color).frame(width: 20)
-            Text(project.name).font(.headline).lineLimit(1)
+            Text(project.name).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
+            if showArchive {
+                Text("Archived").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            if !sidebar.archived.isEmpty {
+                Menu {
+                    Button {
+                        remote.interacted()
+                        if !archived.insert(project.id).inserted { archived.remove(project.id) }
+                    } label: {
+                        Label(showArchive ? "Show active" : "Show archived",
+                              image: showArchive ? "MessagesSquare" : "Archive")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless).foregroundStyle(.secondary)
+                .accessibilityLabel("Options for \(project.name)")
+            }
         }
-        .accessibilityAddTraits(.isHeader).padding(.top, 7)
+        .frame(minHeight: 44).listRowInsets(.vertical, 0)
         .listRowSeparator(.hidden).listRowBackground(Color.clear)
-        let tree = ordered(chats)
-        rows(tree.filter { !$0.archived })
-        if chats.isEmpty {
+        if project.chats.isEmpty {
             Text("No chats yet").font(.subheadline).foregroundStyle(.secondary).padding(.leading, 29)
         }
-        let old = tree.filter(\.archived)
-        if !old.isEmpty {
-            Button {
-                withAnimation {
-                    if !archived.insert(project.id).inserted { archived.remove(project.id) }
-                }
-            } label: {
-                Label("Archived chats", systemImage: "archivebox")
-                    .font(.subheadline).foregroundStyle(.secondary).padding(.leading, 29)
-            }.buttonStyle(.plain).listRowSeparator(.hidden)
-            if !search.isEmpty || archived.contains(project.id) { rows(old) }
-        }
+        rows(ordered(showArchive ? sidebar.archived : sidebar.active, showAll: showArchive || !search.isEmpty))
     }
 
     private func rows(_ items: [ChatRow]) -> some View {
@@ -217,26 +228,27 @@ struct Workspace: View {
                         remote.interacted()
                         if !expandedHelpers.insert(chat.id).inserted { expandedHelpers.remove(chat.id) }
                     } label: {
-                        Image(systemName: expanded ? "chevron.up" : "arrow.triangle.branch")
+                        Image("Workflow").resizable().frame(width: 16, height: 16)
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless).foregroundStyle(.secondary)
                     .accessibilityLabel("\(expanded ? "Hide" : "Show") past helpers for \(chat.title)")
                 }
             }
-            .padding(.leading, 29 + CGFloat(min(row.depth, 4)) * 14)
+            .padding(.leading, 29 + CGFloat(min(max(row.depth - 1, 0), 4)) * 12)
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
             .listRowInsets(.vertical, 4)
         }
     }
 
     private func chatLabel(_ chat: Chat) -> some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 8) {
             if chat.parent_thread_id != nil {
-                Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary).accessibilityHidden(true)
+                Image("CornerDownRight").resizable().frame(width: 12, height: 12)
+                    .opacity(0.4).accessibilityHidden(true)
             }
             Text(chat.title.isEmpty ? "New chat" : chat.title)
-                .font(chat.parent_thread_id == nil ? .body : .subheadline).lineLimit(1)
+                .font(.body).lineLimit(1)
             Spacer(minLength: 0)
             if chat.status?.hasPrefix("waiting") == true {
                 Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
@@ -252,31 +264,31 @@ struct Workspace: View {
     private struct ChatRow: Identifiable {
         let chat: Chat
         let depth: Int
-        let archived, hasPastHelpers: Bool
+        let hasPastHelpers: Bool
         var id: String { chat.id }
     }
 
-    private func ordered(_ items: [Chat]) -> [ChatRow] {
+    private func ordered(_ items: [Chat], showAll: Bool) -> [ChatRow] {
         let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
         let groups = Dictionary(grouping: items) { chat in
             chat.parent_thread_id.flatMap { byID[$0] == nil ? nil : $0 } ?? ""
         }
         // A running or selected helper keeps its whole chain of parents visible.
         var visible = Set<String>()
-        for chat in items where chat.active || chat.pinned || selection == .chat(chat.id) || !search.isEmpty {
+        for chat in items where chat.active || chat.pinned || selection == .chat(chat.id) {
             var current: Chat? = chat
             while let row = current, visible.insert(row.id).inserted {
                 current = row.parent_thread_id.flatMap { byID[$0] }
             }
         }
         var result = [ChatRow]()
-        var pending = (groups[""] ?? []).reversed().map { ($0, 0, $0.archived) }
-        while let (next, depth, archived) = pending.popLast() {
+        var pending = (groups[""] ?? []).reversed().map { ($0, 0) }
+        while let (next, depth) = pending.popLast() {
             let children = groups[next.id] ?? []
-            let past = !archived && children.contains { !visible.contains($0.id) }
-            result.append(ChatRow(chat: next, depth: depth, archived: archived, hasPastHelpers: past))
+            let past = !showAll && children.contains { !visible.contains($0.id) }
+            result.append(ChatRow(chat: next, depth: depth, hasPastHelpers: past))
             for child in children.reversed() where !past || visible.contains(child.id) || expandedHelpers.contains(next.id) {
-                pending.append((child, depth + 1, archived))
+                pending.append((child, depth + 1))
             }
         }
         return result

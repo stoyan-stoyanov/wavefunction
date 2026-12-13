@@ -5,5 +5,6 @@ The relay shares one bandwidth allowance across transcript polls, thumbnails and
 Workspace-wide tap and zero-distance drag gestures compete with list navigation. Test selection by tapping the title itself after swiping back.
 On iPhone Duo, check `toolbarVerticalEdge` before hiding a navigation bar. The side buttons share its visibility.
 Verify that a simulator app switch actually backgrounds the app. A Home press on Duo can leave it active.
+Classify each helper by its own archive flag and its ancestors before filtering the sidebar. The Mac archives finished helpers even when their parent stays active.
 Expanding Computer Use changes the scroll insets. Only count movement through the transcript when deciding to show Jump to latest.
 Automatic signing registers the bundle ID. The first TestFlight upload also needs an app record in App Store Connect or Xcode Organizer.
