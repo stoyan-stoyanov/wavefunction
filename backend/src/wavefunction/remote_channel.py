@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -78,6 +79,7 @@ class Channel:
         self.tls = SSL.Connection(ctx, None)
         self.tls.set_accept_state()
         self.buffer = bytearray()
+        self.next_send = 0.0
 
     async def flush(self) -> None:
         while True:
@@ -118,6 +120,12 @@ class Channel:
         data = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
         if len(data) > 350_000:
             data = b'{"error":"The result is too large to display remotely."}\n'
+        # Pace consecutive downloads and transcript polls together. The relay
+        # replenishes 256 bytes/ms including TLS and per-frame overhead.
+        loop = asyncio.get_running_loop()
+        if self.next_send > loop.time():
+            await asyncio.sleep(self.next_send - loop.time())
+        self.next_send = loop.time() + len(data) / 230_000
         if self.tls.sendall(data) != len(data):
             raise ValueError("TLS write failed")
         await self.flush()

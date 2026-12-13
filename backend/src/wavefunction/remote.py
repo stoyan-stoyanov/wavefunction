@@ -23,6 +23,7 @@ from websockets.asyncio.client import connect
 
 from . import responses as api
 from .remote_actions import dispatch
+from .remote_media import Media
 from .repository import now_iso
 
 logger = logging.getLogger(__name__)
@@ -378,6 +379,7 @@ class Remote:
 
     async def serve(self, channel, did, device):
         sequence = 0
+        media = Media()
         while self.active:
             request = await asyncio.wait_for(channel.read(), timeout=12 if did in self.temporary else 120)
             sequence += 1
@@ -393,7 +395,7 @@ class Remote:
                 await channel.send({"pong": True})
                 continue
             try:
-                result = await dispatch(self.services, device, request)
+                result = await dispatch(self.services, device, request, media)
             except (KeyError, ValueError, RuntimeError, OSError):
                 result = {"error": "Action unavailable. Refresh or check this chat on the desktop."}
             await channel.send(result)

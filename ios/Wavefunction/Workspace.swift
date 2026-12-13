@@ -1,0 +1,245 @@
+import SwiftUI
+
+struct Workspace: View {
+    let remote: Remote
+    @State private var selection: String?
+    @State private var searching = false
+    @State private var query = ""
+    @State private var settings = false
+    @State private var archived: Set<String> = []
+    @FocusState private var searchFocused: Bool
+    #if os(iOS)
+    @Environment(\.scenePhase) private var scene
+    #endif
+
+    private var search: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var selected: Chat? {
+        guard let selection else { return nil }
+        return remote.projects.lazy.compactMap { $0.chats.first { $0.id == selection } }.first
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $selection) {
+                if searching {
+                    searchBox
+                }
+                ForEach(remote.projects) { project in
+                    let match = search.isEmpty || project.name.localizedCaseInsensitiveContains(search)
+                    let chats = project.chats.filter { match || $0.title.localizedCaseInsensitiveContains(search) }
+                    if match || !chats.isEmpty { group(project, chats) }
+                }
+                if remote.projects.isEmpty && !remote.refreshing {
+                    ContentUnavailableView("No projects", systemImage: "folder", description: Text("Open a project on your computer."))
+                } else if !search.isEmpty && !remote.projects.contains(where: { project in
+                    project.name.localizedCaseInsensitiveContains(search) ||
+                    project.chats.contains(where: { $0.title.localizedCaseInsensitiveContains(search) })
+                }) {
+                    ContentUnavailableView.search(text: search)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Color.canvas)
+            .navigationLinkIndicatorVisibility(.hidden)
+            .navigationTitle("Projects")
+            #if os(iOS)
+            .toolbarTitleDisplayMode(.inlineLarge)
+            #endif
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button(searching ? "Close search" : "Search", systemImage: searching ? "xmark" : "magnifyingglass") {
+                        withAnimation { searching.toggle(); query = "" }
+                        searchFocused = searching
+                    }
+                    Button("Refresh", systemImage: "arrow.clockwise") { Task { await remote.refreshProjects() } }
+                        .disabled(remote.refreshing)
+                }.sharedBackgroundVisibility(.hidden)
+            }
+            .overlay { if remote.refreshing && remote.projects.isEmpty { ProgressView("Loading projects…") } }
+            .refreshable { await remote.refreshProjects() }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Button { settings = true } label: {
+                    HStack {
+                        Label("Settings", systemImage: "gearshape").font(.body.weight(.medium))
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 48).contentShape(Rectangle())
+                    .padding(.horizontal, 20)
+                }
+                .buttonStyle(.plain)
+                .background(Color.canvas)
+            }
+        } detail: {
+            if let chat = selected {
+                Conversation(remote: remote, chat: chat).id(chat.id)
+            } else {
+                VStack(spacing: 18) {
+                    Mark()
+                    Text("Choose a chat").font(.title2.bold())
+                    Text("Select a conversation from Projects.").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .sheet(isPresented: $settings) { Preferences(remote: remote) }
+        .onChange(of: selection) { remote.interacted() }
+        .onChange(of: settings) { remote.interacted() }
+        .onChange(of: query) { remote.interacted() }
+        #if os(iOS)
+        .task(id: "\(remote.generation)-\(scene == .active)-\(remote.alerts.enabled)-\(remote.alerts.supported)") {
+            guard scene == .active else { return }
+            await remote.alerts.checkPermission()
+            await remote.alerts.watch(remote)
+        }
+        .onChange(of: remote.alerts.selection) { _, thread in
+            guard let thread else { return }
+            remote.alerts.selection = nil
+            settings = false
+            query = ""
+            selection = thread
+            if selected == nil { Task { await remote.refreshProjects() } }
+        }
+        #endif
+        .onChange(of: remote.projects.flatMap { $0.chats.map(\.id) }) { _, ids in
+            if let selection, !ids.contains(selection) {
+                self.selection = nil
+                remote.drafts[selection] = nil
+            }
+        }
+    }
+
+    private var searchBox: some View {
+        HStack {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search projects and chats", text: $query)
+                .textFieldStyle(.plain).focused($searchFocused)
+            if !query.isEmpty {
+                Button("Clear", systemImage: "xmark.circle.fill") { query = "" }
+                    .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+            }
+        }
+        .padding(10).background(.quaternary, in: .rect(cornerRadius: 13))
+        .listRowSeparator(.hidden)
+    }
+
+    @ViewBuilder private func group(_ project: Project, _ chats: [Chat]) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: project.symbol).foregroundStyle(project.color).frame(width: 20)
+            Text(project.name).font(.headline).lineLimit(1)
+        }
+        .accessibilityAddTraits(.isHeader).padding(.top, 7)
+        .listRowSeparator(.hidden).listRowBackground(Color.clear)
+        rows(chats.filter { !$0.archived })
+        if chats.isEmpty {
+            Text("No chats yet").font(.subheadline).foregroundStyle(.secondary).padding(.leading, 29)
+        }
+        let old = chats.filter(\.archived)
+        if !old.isEmpty {
+            Button {
+                withAnimation {
+                    if !archived.insert(project.id).inserted { archived.remove(project.id) }
+                }
+            } label: {
+                Label("Archived chats", systemImage: "archivebox")
+                    .font(.subheadline).foregroundStyle(.secondary).padding(.leading, 29)
+            }.buttonStyle(.plain).listRowSeparator(.hidden)
+            if !search.isEmpty || archived.contains(project.id) { rows(old) }
+        }
+    }
+
+    private func rows(_ chats: [Chat]) -> some View {
+        ForEach(ordered(chats)) { chat in
+            NavigationLink(value: chat.id) {
+                HStack(spacing: 7) {
+                    if chat.parent_thread_id != nil {
+                        Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary)
+                    }
+                    Text(chat.title.isEmpty ? "New chat" : chat.title).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if chat.status?.hasPrefix("waiting") == true {
+                        Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                            .accessibilityLabel("Needs your input")
+                    } else if ["running", "queued"].contains(chat.status ?? "") {
+                        ProgressView().controlSize(.small)
+                    } else if chat.pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary) }
+                }
+                .padding(.leading, 29)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }.listRowSeparator(.hidden).listRowBackground(Color.clear)
+                .listRowInsets(.vertical, 4)
+        }
+    }
+
+    private func ordered(_ items: [Chat]) -> [Chat] {
+        let ids = Set(items.map(\.id))
+        let groups = Dictionary(grouping: items) { chat in
+            chat.parent_thread_id.flatMap { ids.contains($0) ? $0 : nil } ?? ""
+        }
+        var result = [Chat]()
+        var pending = Array((groups[""] ?? []).reversed())
+        while let next = pending.popLast() {
+            result.append(next)
+            pending.append(contentsOf: (groups[next.id] ?? []).reversed())
+        }
+        return result
+    }
+}
+
+private extension Project {
+    var symbol: String {
+        let symbols = [
+            "terminal":"terminal", "code":"chevron.left.forwardslash.chevron.right", "globe":"globe",
+            "rocket":"paperplane", "app":"macwindow", "box":"shippingbox", "layers":"square.3.layers.3d",
+            "database":"cylinder", "server":"server.rack", "shield":"checkmark.shield", "zap":"bolt",
+            "gear":"gearshape", "bug":"ladybug", "flask":"flask", "test-tube":"testtube.2",
+            "git-branch":"arrow.triangle.branch", "cpu":"cpu", "chip":"memorychip", "file":"doc.text",
+            "brush":"paintbrush", "music":"music.note", "palette":"paintpalette", "gamepad":"gamecontroller"
+        ]
+        let name = icon ?? "folder"
+        return symbols[name] ?? (["heart","cloud","camera","key","lock","lightbulb","wrench","book"].contains(name) ? name : "folder")
+    }
+    var color: Color {
+        guard let hex = icon_color?.trimmingCharacters(in: CharacterSet(charactersIn: "#")),
+              hex.count == 6, let n = Int(hex, radix: 16) else { return .secondary }
+        return Color(red: Double(n >> 16) / 255, green: Double(n >> 8 & 255) / 255, blue: Double(n & 255) / 255)
+    }
+}
+
+private struct Preferences: View {
+    let remote: Remote
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("appearance") private var appearance = "System"
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Appearance") {
+                    Picker("Theme", selection: $appearance) {
+                        ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
+                    }.pickerStyle(.segmented)
+                }
+                #if os(iOS)
+                NotificationSettings(alerts: remote.alerts)
+                #endif
+                Section {
+                    Button(role: .destructive) {
+                        dismiss()
+                        remote.end()
+                    } label: { Label("Disconnect", systemImage: "rectangle.portrait.and.arrow.right") }
+                } header: { Text("Connection") } footer: {
+                    Text(remote.guest ? "Scan a new code to connect again." : "Your device stays paired. Use your passkey to reconnect.")
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Settings")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .preferredColorScheme(appearance == "System" ? nil : appearance == "Light" ? .light : .dark)
+        #if os(macOS)
+        .frame(width: 370, height: 345)
+        #endif
+    }
+}

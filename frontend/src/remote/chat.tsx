@@ -1,20 +1,38 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, X, Code, FileDiff, ListChecks, RefreshCw, Square, SquarePen } from "lucide-react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowLeft,
+  X,
+  Code,
+  FileDiff,
+  ListChecks,
+  RefreshCw,
+  Square,
+  SquarePen,
+} from "lucide-react";
 import { Streamdown, type Components } from "streamdown";
 import { AssistantMessage, CompactionNote, SendButton, TaskStatus, UserBubble } from "../coding/chat-parts";
 import { runActivity } from "../coding/run-status";
+import { Attachment, Computer, type ChatFile } from "./media";
 import type { Request, Thread } from "./workspace";
 
-type Message = { role: "user" | "assistant" | "stream" | "status" | "compaction"; text: string };
+type Message = {
+  role: "user" | "assistant" | "stream" | "status" | "compaction" | "media";
+  text: string;
+  files?: ChatFile[];
+};
 type QuestionGroup = { id: string; questions: { id: string; title: string; options: { label: string }[] }[] };
 type Transcript = {
   revision: string;
   scope: string;
   messages: Message[];
+  screen?: ChatFile;
+  screen_run?: string;
   findings: { title: string; severity: string; summary: string }[];
   questions: QuestionGroup[];
   control?: boolean;
   view_only: boolean;
+  chat_only?: boolean;
   status: string;
   run: string | null;
   latest: string | null;
@@ -133,19 +151,16 @@ function Questions({
   );
 }
 
-function Composer({
-  data,
-  act,
-  busy,
-  drafts,
-  thread,
-}: {
+type ComposerProps = {
+  request: Request;
   data: Transcript;
   act: Act;
   busy: boolean;
   drafts: Map<string, string>;
   thread: string;
-}) {
+};
+
+function Composer({ data, act, busy, drafts, thread, request }: ComposerProps) {
   const [draft, setDraft] = useState(drafts.get(thread) ?? "");
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -170,7 +185,7 @@ function Composer({
       el.removeEventListener("input", resize);
       window.removeEventListener("resize", resize);
     };
-  }, [open, available]);
+  }, [open]);
   async function submit() {
     if (!draft.trim() || busy || !available) return;
     if ((await act({ op: data.run ? "steer" : "send", text: draft })) && drafts.get(thread) === draft) {
@@ -178,7 +193,7 @@ function Composer({
       setOpen(false);
     }
   }
-  const stop = data.run && (
+  const stop = data.run && (!data.chat_only || data.remote) && (
     <button
       className="icon-button"
       aria-label="Stop"
@@ -189,8 +204,18 @@ function Composer({
     </button>
   );
   return (
-    <div className={open && available ? "remote-dock composer-dock" : "remote-dock"}>
-      {open && available ? (
+    <div className={open ? "remote-dock composer-dock" : "remote-dock"}>
+      {data.screen && (
+        <Computer
+          key={data.screen_run ?? data.scope}
+          request={request}
+          scope={data.scope}
+          thread={thread}
+          file={data.screen}
+          active={!!data.run && data.screen_run === data.run}
+        />
+      )}
+      {open ? (
         <div className="coding-composer">
           <textarea
             rows={1}
@@ -199,7 +224,11 @@ function Composer({
             ref={input}
             maxLength={12000}
             value={draft}
-            placeholder={data.run ? "Steer the current task…" : "Ask Wavefunction to build, fix, or explore…"}
+            placeholder={
+              available && data.run
+                ? "Steer the current task…"
+                : "Ask Wavefunction to build, fix, or explore…"
+            }
             onChange={(e) => edit(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") setOpen(false);
@@ -221,10 +250,17 @@ function Composer({
           >
             <X size={18} />
           </button>
+          {!available && (
+            <p className="draft-hint">
+              {data.questions.length ? "Waiting for your answer" : "Send when the desktop task finishes"}
+            </p>
+          )}
           <div className="composer-toolbar">
             <span className="model-selector truncate">{data.model}</span>
             <span className="composer-chip">
-              {data.mode === "plan" ? (
+              {data.chat_only ? (
+                "Chat"
+              ) : data.mode === "plan" ? (
                 <>
                   <ListChecks size={14} />
                   Plan
@@ -240,7 +276,7 @@ function Composer({
             {stop}
             <SendButton
               action={action}
-              disabled={!draft.trim() || busy}
+              disabled={!available || !draft.trim() || busy}
               sending={busy}
               onClick={() => void submit()}
             />
@@ -248,25 +284,16 @@ function Composer({
         </div>
       ) : (
         <div className="closed-composer">
-          {available ? (
-            <>
-              {stop}
-              <button
-                className="open-composer"
-                aria-label="Message Wavefunction"
-                title="Message Wavefunction"
-                onClick={() => setOpen(true)}
-              >
-                <SquarePen size={21} />
-                {draft && <span className="draft-dot" aria-label="Draft" />}
-              </button>
-            </>
-          ) : (
-            <>
-              <span>{data.questions.length ? "Waiting for your answer" : "Task running on desktop"}</span>
-              {stop}
-            </>
-          )}
+          {stop}
+          <button
+            className="open-composer"
+            aria-label="Message Wavefunction"
+            title="Message Wavefunction"
+            onClick={() => setOpen(true)}
+          >
+            <SquarePen size={21} />
+            {draft && <span className="draft-dot" aria-label="Draft" />}
+          </button>
         </div>
       )}
     </div>
@@ -320,6 +347,7 @@ function Changes({
 type ChatProps = {
   thread: Thread;
   control: boolean;
+  media?: boolean;
   request: Request;
   back: () => void;
   revision: number;
@@ -362,7 +390,7 @@ function ChatNavigation({
           <ArrowLeft size={19} />
         </button>
         <h2 className="truncate">{thread.title}</h2>
-        {data && !data.view_only && (
+        {data && !data.view_only && !data.chat_only && (
           <button className="icon-button" disabled={busy} aria-label="Changes" onClick={changes}>
             <FileDiff size={18} />
           </button>
@@ -381,14 +409,20 @@ function useChatScroll(showingFiles: boolean) {
   const previous = useRef(0);
   const touchY = useRef(0);
   const [visible, setVisible] = useState(false);
+  const [showJump, setShowJump] = useState(false);
+
+  function updateJump(gap: number, height: number) {
+    if (gap <= 128) setShowJump(false);
+    else if (gap > Math.min(360, Math.max(200, height * 0.55))) setShowJump(true);
+  }
 
   // Keep the last message in sight as the composer or keyboard resizes.
   useLayoutEffect(() => {
     const el = viewport.current;
     if (!el) return;
     const observer = new ResizeObserver(() => {
-      if (!follow.current) return;
-      el.scrollTop = el.scrollHeight;
+      if (follow.current) el.scrollTop = el.scrollHeight;
+      updateJump(el.scrollHeight - el.clientHeight - el.scrollTop, el.clientHeight);
       previous.current = el.scrollTop;
     });
     observer.observe(el);
@@ -402,7 +436,8 @@ function useChatScroll(showingFiles: boolean) {
     const end = el.scrollHeight - el.clientHeight;
     const top = Math.max(0, Math.min(el.scrollTop, end));
     const delta = top - previous.current;
-    follow.current = end - top <= 1 || (delta >= 0 && end - top < 90);
+    follow.current = end - top <= 128;
+    updateJump(end - top, el.clientHeight);
     if (end - top <= 1 && end > 0) setVisible(false);
     else if (delta) setVisible(delta < 0);
     previous.current = top;
@@ -416,8 +451,12 @@ function useChatScroll(showingFiles: boolean) {
 
   return {
     viewport,
+    showJump,
     followEnd() {
       follow.current = true;
+      const el = viewport.current;
+      if (el) el.scrollTop = el.scrollHeight;
+      setShowJump(false);
       setVisible(false);
     },
     visible,
@@ -441,7 +480,7 @@ function useChatScroll(showingFiles: boolean) {
   };
 }
 
-export function Chat({ thread, control, request, back, revision, drafts }: ChatProps) {
+export function Chat({ thread, control, media, request, back, revision, drafts }: ChatProps) {
   const [data, setData] = useState<Transcript>();
   const [files, setFiles] = useState<{ paths: string[]; total: number }>();
   const [sending, setSending] = useState(false);
@@ -449,13 +488,14 @@ export function Chat({ thread, control, request, back, revision, drafts }: ChatP
   const [refresh, setRefresh] = useState(0);
   const version = useRef<string | undefined>(undefined);
   const polling = useRef(1300);
-  const { viewport, followEnd, visible, handlers } = useChatScroll(!!files);
+  const { viewport, followEnd, showJump, visible, handlers } = useChatScroll(!!files);
   const update = useCallback(async () => {
     setLoading(true);
     const next = await request<Transcript | { unchanged: true }>({
       op: "chat",
       thread: thread.id,
       revision: version.current,
+      ...(media && { rich: true }),
     });
     if (next && !("unchanged" in next)) {
       polling.current = next.run ? 1300 : 10000;
@@ -463,7 +503,7 @@ export function Chat({ thread, control, request, back, revision, drafts }: ChatP
       setData(next);
     }
     setLoading(false);
-  }, [request, thread.id]);
+  }, [request, thread.id, media]);
   useEffect(() => {
     if (files || sending) return;
     let disposed = false;
@@ -527,7 +567,18 @@ export function Chat({ thread, control, request, back, revision, drafts }: ChatP
         <div className="coding-exchange">
           {!data && <TaskStatus status="Loading chat…" />}
           {data?.messages.map((message, i) => (
-            <Turn key={i} {...message} />
+            <Fragment key={i}>
+              {message.role !== "media" && <Turn role={message.role} text={message.text} />}
+              {message.files?.map((file) => (
+                <Attachment
+                  key={file.id}
+                  file={file}
+                  request={request}
+                  thread={thread.id}
+                  scope={data.scope}
+                />
+              ))}
+            </Fragment>
           ))}
           {data && !data.messages.length && !data.run && <p className="empty-chat">No messages yet</p>}
           {data && <Activity data={data} />}
@@ -550,12 +601,26 @@ export function Chat({ thread, control, request, back, revision, drafts }: ChatP
           )}
         </div>
       </div>
-      {data &&
-        (allowed ? (
-          <Composer thread={thread.id} data={data} drafts={drafts} act={act} busy={sending || loading} />
-        ) : (
-          <p className="readonly">View only</p>
-        ))}
+      <div className="remote-actions">
+        {showJump && (
+          <button className="jump-latest" aria-label="Jump to latest" onClick={followEnd}>
+            <ArrowDown size={20} />
+          </button>
+        )}
+        {data &&
+          (allowed ? (
+            <Composer
+              request={request}
+              thread={thread.id}
+              data={data}
+              drafts={drafts}
+              act={act}
+              busy={sending || loading}
+            />
+          ) : (
+            <p className="readonly">View only</p>
+          ))}
+      </div>
     </article>
   );
 }

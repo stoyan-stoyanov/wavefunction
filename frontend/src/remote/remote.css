@@ -53,8 +53,8 @@
 .remote-chat .remote-scroll {
   padding-block-start: calc(60px + env(safe-area-inset-top));
 }
-.remote-chat .closed-composer {
-  padding-left: 42px;
+.remote-chat .remote-dock:not(.composer-dock):not(:has([data-expanded="true"])) {
+  padding-left: 58px;
 }
 .remote-screen .coding-sidebar {
   background: var(--sidebar);
@@ -119,7 +119,9 @@
   font-weight: 450;
   line-height: 1.4;
   padding-right: 32px;
-  min-height: 42px;
+  min-height: 44px;
+  touch-action: manipulation;
+  user-select: none;
 }
 .remote-screen .thread-status {
   margin-right: 8px;
@@ -197,9 +199,112 @@
 .remote-screen .user-message-bubble {
   max-width: 90%;
 }
+.remote-actions {
+  position: relative;
+  flex: none;
+}
+.jump-latest {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 19px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  box-shadow: var(--elevation-1);
+  background: var(--background);
+}
 .remote-dock {
   width: 100%;
+  display: grid;
+  gap: 8px;
   padding: 8px 16px max(16px, env(safe-area-inset-bottom));
+}
+.remote-dock:not(.composer-dock):has(.remote-computer[data-expanded="false"]) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.remote-computer,
+.remote-attachment {
+  background: var(--muted);
+  border-radius: 22px;
+  margin-inline: auto;
+  width: 100%;
+  max-width: 704px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 500;
+}
+.remote-computer > button,
+.remote-attachment > button,
+.remote-attachment > p {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 15px;
+  width: 100%;
+  height: 50px;
+}
+.remote-computer > button > svg:last-child {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.remote-attachment .truncate {
+  margin-right: auto;
+}
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #23a45d;
+}
+.remote-preview {
+  display: grid;
+  place-items: center;
+  min-height: 60px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+  font-size: 13px;
+}
+.remote-computer .remote-preview {
+  height: min(31dvh, 240px);
+  margin: 0 9px 9px;
+}
+.composer-dock .remote-computer .remote-preview {
+  height: min(23dvh, 145px);
+}
+.remote-preview img {
+  max-height: 44dvh;
+  border-radius: 13px;
+  object-fit: contain;
+}
+.remote-computer img {
+  width: 100%;
+  height: inherit;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.remote-attachment {
+  margin-bottom: 16px;
+}
+.draft-hint {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  padding-inline: 10px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .remote-computer[data-expanded="true"] {
+    animation: reveal-screen 220ms ease-out;
+  }
+}
+@keyframes reveal-screen {
+  from {
+    max-height: 50px;
+  }
+  to {
+    max-height: 300px;
+  }
 }
 .closed-composer {
   display: flex;
@@ -207,9 +312,6 @@
   justify-content: flex-end;
   gap: 12px;
   color: var(--muted-foreground);
-}
-.closed-composer > span {
-  margin-right: auto;
 }
 .open-composer {
   position: relative;
@@ -236,11 +338,10 @@
   border: 2px solid var(--background);
   background: #3987f4;
 }
-.remote-chat .remote-dock.composer-dock {
-  position: relative;
-}
 .remote-dock .coding-composer {
   position: relative;
+  width: 100%;
+  min-width: 0;
   max-width: 704px;
   margin-inline: auto;
 }
@@ -365,8 +466,8 @@
     width: clamp(224px, 34%, 312px);
     border-right: 1px solid var(--border);
   }
-  .remote-chat .closed-composer {
-    padding-left: 0;
+  .remote-chat .remote-dock:not(.composer-dock):not(:has([data-expanded="true"])) {
+    padding-left: 16px;
   }
   .remote-screen .narrow-only {
     display: none;

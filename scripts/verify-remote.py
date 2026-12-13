@@ -114,7 +114,7 @@ def confirm(desktop, phone):
     phone.get_by_role("heading", name="Sandbox project").wait_for()
     phone.get_by_role("heading", name="Second project").wait_for()
     phone.get_by_role("button", name="Second project chat").wait_for()
-    click(phone, "Welcome to Wavefunction")
+    phone.get_by_role("button", name="Welcome to Wavefunction").get_by_text("Welcome to Wavefunction").click()
 
 
 def manage(desktop, device, item):
@@ -145,11 +145,19 @@ def check_chat_scroll(phone):
     # The completed transcript is long enough to scroll on a landscape phone.
     phone.set_viewport_size({"width": 390, "height": 320})
     header = phone.get_by_role("navigation", name="Chat")
+    jump = phone.get_by_role("button", name="Jump to latest")
     header.wait_for(state="hidden")
     phone.mouse.move(150, 145)
     phone.mouse.wheel(0, -180)
     header.wait_for()
+    assert not jump.is_visible()
     phone.mouse.wheel(0, 120)
+    header.wait_for(state="hidden")
+    phone.mouse.wheel(0, -180)
+    header.wait_for()
+    phone.mouse.wheel(0, -500)
+    jump.click()
+    jump.wait_for(state="hidden")
     header.wait_for(state="hidden")
     phone.mouse.wheel(0, -180)
     header.wait_for()
@@ -288,11 +296,22 @@ def check(browser, ui, token, folder):
     manage(desktop, "Travel tablet", "Rename")
     desktop.get_by_role("textbox", name="Device name").fill("Work laptop")
     click(desktop, "Save")
+    desktop.get_by_text("Work laptop", exact=True).wait_for()
+    # Simulate a previously restricted device. Enabling control is an explicit
+    # desktop action and should reach the already open chat without re-pairing.
+    saved = json.loads(records.read_text())["devices"]
+    did, profile = next(iter(saved.items()))
+    assert profile["control"] is True
+    response = desktop.request.put(
+        ui + "/api/remote/" + did,
+        headers={"Authorization": f"Bearer {token}"},
+        data={**{k: profile[k] for k in ("name", "icon", "color")}, "control": False},
+    )
+    assert response.ok
     for allowed in (False, True):
-        manage(desktop, "Work laptop", "Manage permissions")
-        desktop.get_by_role("switch", name="View only").click()
-        click(desktop, "Save")
-        desktop.get_by_text("Save", exact=True).wait_for(state="hidden")
+        if allowed:
+            click(desktop, "Enable control")
+            desktop.get_by_role("button", name="Enable control").wait_for(state="hidden")
         phone.mouse.move(130, 220)
         phone.mouse.wheel(0, -100)
         click(phone, "Refresh")

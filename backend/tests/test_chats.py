@@ -1,7 +1,9 @@
 """Chats: isolation, rejected folders, search, forks, attachments and history pages."""
 
 import asyncio
+import base64
 import gc
+import json
 import os
 from pathlib import Path
 
@@ -123,9 +125,9 @@ async def test_threads_isolate_context_folders_models_and_attachments(coding, tm
         await dispatch(services, device, {**chat, "thread": a["id"]})
     with pytest.raises(ValueError, match="View only"):
         await dispatch(services, device, {**chat, "op": "send", "text": "Edit", "run": second["id"]})
-    # Workspace-wide devices also see chats created after pairing. A chat with
-    # Full Access remains readable but cannot be used to start remote tasks.
+    # Workspace-wide devices can continue any chat, without inheriting Full Access.
     connected = {"all_chats": True, "control": True}
+    await check_shared_files(services, a, b, first["id"], folders, png.getvalue())
     before = await dispatch(services, connected, chat)
     later = await create(client, folder=str(folders[1]), mode="full")
     listed = await dispatch(services, connected, {"op": "list"})
@@ -133,11 +135,29 @@ async def test_threads_isolate_context_folders_models_and_attachments(coding, tm
     limited = await dispatch(services, device, {"op": "list"})
     assert [row["id"] for row in limited["chats"]] == [b["id"]]
     view = await dispatch(services, connected, {**chat, "thread": later["id"]})
-    assert view["view_only"]
+    alerts = {"op": "notifications"}
+    with pytest.raises(ValueError):
+        await dispatch(services, device, alerts)
+    baseline = await dispatch(services, connected, alerts)
+    assert not baseline["items"]
+    assert view["chat_only"] and not view["view_only"]
+    message = {"op": "send", "thread": later["id"], "text": "Explain this", "scope": view["scope"]}
     with pytest.raises(ValueError, match="View only"):
-        await dispatch(
-            services, connected, {"op": "send", "thread": later["id"], "text": "Edit", "scope": view["scope"]}
-        )
+        await dispatch(services, {**connected, "control": False}, message)
+    with pytest.raises(ValueError, match="unavailable"):
+        await dispatch(services, connected, {**message, "op": "changes"})
+    assert await dispatch(services, connected, message) == {"accepted": True}
+    run = ws.runs(later["id"])[0]
+    await services.runtime.wait(run["id"])
+    saved = services.repository.get_run(run["id"])
+    assert saved["status"] == "completed" and saved["kind"] == "remote"
+    assert saved["input"]["folder_grants"] == [] and saved["input"]["local_read_only"]
+    assert saved["spec"]["working_directory"] is None and saved["spec"]["tools"] == []
+    assert ws.thread(later["id"])["mode"] == "full"
+    page = await dispatch(services, connected, {**alerts, "revision": baseline["cursor"]})
+    assert page["items"] == [{"thread": later["id"], "kind": "run_completed"}]
+    assert not (await dispatch(services, connected, {**alerts, "revision": page["cursor"]}))["items"]
+    assert "Explain this" in str(await dispatch(services, connected, {**chat, "thread": later["id"]}))
     # A stale send must never silently adopt another model or checkout.
     changed = await client.patch(
         f"/api/coding/threads/{b['id']}", json={"model": {"provider": "demo", "model": "another-demo"}}
@@ -505,3 +525,83 @@ async def test_history_pages_migrate_populated_data_keep_active_owner_and_reject
     following = response.json()
     assert following["input"]["wait_for"] == []
     assert (await services.runtime.wait(following["id"]))["status"] == "completed"
+
+
+async def check_shared_files(services, a, b, run_id, folders, png):
+    from unittest.mock import patch
+
+    from wavefunction.computer import find_sentinel, save_screenshot
+    from wavefunction.remote_actions import dispatch
+    from wavefunction.remote_media import CHUNK, Media
+
+    device = {"all_chats": True, "control": True}
+    repo = services.repository
+    media = Media()
+    thread = {"op": "chat", "thread": a["id"], "rich": True}
+    root = folders[0]
+    original = b"hello" * CHUNK
+    path = root / "sales report.csv"
+    path.write_bytes(original)
+    (root / "figure.png").write_bytes(png)
+    (root / "other").symlink_to(folders[1], target_is_directory=True)
+    repo.add_run_event(
+        run_id,
+        "assistant_message",
+        {
+            "text": "[CSV](sales%20report.csv) [external](../two/marker.txt) [other](other/marker.txt) "
+            "![chart](https://example.com/draw?id=2) "
+            "`[example](marker.txt)` [no](https://example.com)"
+        },
+    )
+    repo.add_run_event(
+        run_id,
+        "tool_completed",
+        {"result": json.dumps({"images": [{"path": "figure.png"}]})},
+        "generate_image",
+    )
+    owner = services.coding_workspace.agent_id
+    frame = find_sentinel(save_screenshot(services.files, owner, a["conversation_id"], png))
+    assert frame
+    repo.update_run(run_id, status="running")
+    repo.add_run_event(run_id, "screenshot", {"file": frame, "agent_id": owner})
+    live = await dispatch(services, device, thread, media)
+    assert live["screen"]["name"] == Path(frame).name
+    frame = find_sentinel(save_screenshot(services.files, owner, a["conversation_id"], png))
+    assert frame
+    repo.add_run_event(run_id, "screenshot", {"file": frame, "agent_id": owner})
+    new = await dispatch(services, device, {**thread, "revision": live["revision"]}, media)
+    assert new["screen"]["id"] != live["screen"]["id"]
+    repo.update_run(run_id, status="completed")
+    page = await dispatch(services, device, thread, media)
+    assert page["screen_run"] == run_id and page["run"] is None
+    offered = {f["name"]: f for turn in page["messages"] for f in turn.get("files", [])}
+    assert set(offered) == {"private.txt", "shot.png", "figure.png", path.name, "image.jpg"}
+    assert page["screen"]["name"] == Path(frame).name
+    assert not any("screen" in turn for turn in page["messages"])
+    request = {"op": "file", "thread": a["id"], "scope": page["scope"], "file": offered[path.name]["id"]}
+
+    async def fetch(**options):
+        return base64.b64decode((await dispatch(services, device, {**request, **options}, media))["data"])
+
+    with patch("wavefunction.remote_media.fetch_media", return_value=(png, "image/png")) as read_image:
+        assert (await fetch(file=offered["image.jpg"]["id"], preview=True)).startswith(b"\xff\xd8")
+        assert await fetch(file=offered["image.jpg"]["id"]) == png
+        read_image.assert_called_with("https://example.com/draw?id=2")
+    assert (await fetch(file=page["screen"]["id"], preview=True)).startswith(b"\xff\xd8")
+    with pytest.raises(ValueError):
+        await fetch(file=page["screen"]["id"])
+    assert await fetch(file=offered["private.txt"]["id"]) == b"Only thread one knows this"
+    assert await fetch(file=offered["shot.png"]["id"], preview=True) != png
+    assert await fetch(offset=CHUNK) == original[CHUNK : CHUNK * 2]
+    with pytest.raises(ValueError):
+        await fetch(file="marker.txt")
+    with pytest.raises(ValueError):
+        await fetch(
+            thread=b["id"],
+            scope=(await dispatch(services, device, {"op": "chat", "thread": b["id"]}))["scope"],
+        )
+    with pytest.raises(ValueError):
+        await dispatch(services, {**device, "control": False}, request, media)
+    path.write_text("changed")
+    with pytest.raises(ValueError):
+        await fetch(offset=CHUNK)

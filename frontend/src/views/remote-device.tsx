@@ -1,16 +1,5 @@
 import { useState } from "react";
-import {
-  Check,
-  Ellipsis,
-  Laptop,
-  Monitor,
-  Palette,
-  Pencil,
-  Shield,
-  Smartphone,
-  Tablet,
-  Trash2,
-} from "lucide-react";
+import { Check, Ellipsis, Laptop, Monitor, Palette, Pencil, Smartphone, Tablet, Trash2 } from "lucide-react";
 import { useCoding } from "@/coding/store";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,12 +10,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import type { Schemas } from "@/lib/types";
 
 type Profile = Schemas["DeviceProfile"];
 type Device = Schemas["RemoteDevice"];
-type Field = "name" | "appearance" | "permissions";
+type Field = "name" | "appearance";
 const icons = { phone: Smartphone, laptop: Laptop, desktop: Monitor, tablet: Tablet };
 const colors = {
   blue: "#3683ed",
@@ -122,22 +110,6 @@ export function DeviceFields({
           </fieldset>
         </>
       )}
-      {field === "permissions" && (
-        <div>
-          <label className="flex cursor-pointer items-center justify-between gap-3">
-            View only
-            <Switch
-              checked={!profile.control}
-              onCheckedChange={(viewOnly) => onChange({ ...profile, control: !viewOnly })}
-            />
-          </label>
-          <p className="mt-1 text-xs leading-5 font-normal text-muted-foreground">
-            {profile.control
-              ? "Send messages, stop tasks and edit files in Code mode."
-              : "Read chats and review file changes."}
-          </p>
-        </div>
-      )}
     </div>
   );
 }
@@ -188,7 +160,6 @@ export function DeviceRow({
               <span className="mr-1.5 inline-block size-1.5 rounded-full bg-emerald-500 align-middle" />
             )}
             {device.temporary && device.status !== "connected" ? "Reconnecting…" : status(device)}
-            {!device.control && " · View only"}
             {device.temporary && " · One-time connection"}
           </div>
           {!device.all_chats && (
@@ -199,6 +170,18 @@ export function DeviceRow({
             </p>
           )}
         </div>
+        {!device.control && !editing && (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onClick={() =>
+              update({ name: device.name, icon: device.icon, color: device.color, control: true }, done)
+            }
+          >
+            Enable control
+          </Button>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="icon" variant="ghost" aria-label={"Manage " + device.name} disabled={busy}>
@@ -213,10 +196,6 @@ export function DeviceRow({
             <DropdownMenuItem onSelect={() => edit("appearance")}>
               <Palette />
               Change icon and color
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => edit("permissions")}>
-              <Shield />
-              Manage permissions
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onSelect={remove}>
