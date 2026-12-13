@@ -4,6 +4,10 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 ## Unreleased
 
+### Changed
+
+- [Remote Control on the web](https://remote.wavefunction.si) restores your chat and draft after passkey verification. Follow live helpers, preview and share files, and choose which task alerts to receive. ([#114](https://github.com/stoyan-stoyanov/wavefunction/pull/114))
+
 ## 0.10.0 - 2026-12-13
 
 ### Added

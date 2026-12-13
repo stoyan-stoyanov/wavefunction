@@ -1,3 +1,4 @@
+import { useChatScroll } from "./scroll";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -15,6 +16,7 @@ import {
 import { Streamdown, type Components } from "streamdown";
 import { AssistantMessage, CompactionNote, SendButton, TaskStatus, UserBubble } from "../coding/chat-parts";
 import { runActivity } from "../coding/run-status";
+import { VisualBlock } from "./preview";
 import { Attachment, Computer, type ChatFile } from "./media";
 import type { Request, Thread } from "./workspace";
 
@@ -86,6 +88,9 @@ const components: Components = {
       <span>{children}</span>
     ),
 };
+const plugins = {
+  renderers: [{ language: ["html", "htm", "mermaid", "mmd", "svg"], component: VisualBlock }],
+};
 const controls = { table: false, code: { copy: true, download: false } };
 const Turn = memo(function Turn({ role, text }: Message) {
   if (role === "user")
@@ -104,6 +109,7 @@ const Turn = memo(function Turn({ role, text }: Message) {
           className="coding-markdown"
           skipHtml
           components={components}
+          plugins={plugins}
           controls={controls}
           isAnimating={role === "stream"}
         >
@@ -657,83 +663,6 @@ function ChatNavigation({
   );
 }
 
-function useChatScroll(showingFiles: boolean) {
-  const viewport = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  const previous = useRef(0);
-  const touchY = useRef(0);
-  const [visible, setVisible] = useState(false);
-  const [showJump, setShowJump] = useState(false);
-
-  function updateJump(gap: number, height: number) {
-    if (gap <= 128) setShowJump(false);
-    else if (gap > Math.min(360, Math.max(200, height * 0.55))) setShowJump(true);
-  }
-
-  // Keep the last message in sight as the composer or keyboard resizes.
-  useLayoutEffect(() => {
-    const el = viewport.current;
-    if (!el) return;
-    const observer = new ResizeObserver(() => {
-      if (follow.current) el.scrollTop = el.scrollHeight;
-      updateJump(el.scrollHeight - el.clientHeight - el.scrollTop, el.clientHeight);
-      previous.current = el.scrollTop;
-    });
-    observer.observe(el);
-    if (el.firstElementChild) observer.observe(el.firstElementChild);
-    return () => observer.disconnect();
-  }, [showingFiles]);
-
-  function onScroll() {
-    const el = viewport.current;
-    if (!el) return;
-    const end = el.scrollHeight - el.clientHeight;
-    const top = Math.max(0, Math.min(el.scrollTop, end));
-    const delta = top - previous.current;
-    follow.current = end - top <= 128;
-    updateJump(end - top, el.clientHeight);
-    if (end - top <= 1 && end > 0) setVisible(false);
-    else if (delta) setVisible(delta < 0);
-    previous.current = top;
-  }
-
-  // A short chat has no scroll events. A pull or wheel gesture still works.
-  function gesture(distance: number) {
-    const el = viewport.current;
-    if (el && el.scrollTop <= 0 && distance) setVisible(distance < 0);
-  }
-
-  return {
-    viewport,
-    showJump,
-    followEnd() {
-      follow.current = true;
-      const el = viewport.current;
-      if (el) el.scrollTop = el.scrollHeight;
-      setShowJump(false);
-      setVisible(false);
-    },
-    visible,
-    handlers: {
-      onScroll,
-      onWheel: (event: React.WheelEvent) => gesture(event.deltaY),
-      onTouchStart: (event: React.TouchEvent) => {
-        touchY.current = event.touches[0].clientY;
-      },
-      onTouchMove: (event: React.TouchEvent) => {
-        const y = event.touches[0].clientY;
-        if (Math.abs(touchY.current - y) < 10) return;
-        gesture(touchY.current - y);
-        touchY.current = y;
-      },
-      onKeyDown: (event: React.KeyboardEvent) => {
-        if (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home") setVisible(true);
-        if (event.key === "ArrowDown" || event.key === "PageDown" || event.key === "End") setVisible(false);
-      },
-    },
-  };
-}
-
 function actionTarget(data: Transcript, thread: string) {
   return { thread, scope: data.scope, run: data.run || data.latest, sequence: data.sequence ?? 0 };
 }
@@ -744,9 +673,10 @@ export function Chat({ thread, control, media, request, back, revision, drafts }
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [originals] = useState(() => new Map<string, Blob>());
   const version = useRef<string | undefined>(undefined);
   const polling = useRef(1300);
-  const { viewport, followEnd, showJump, visible, handlers } = useChatScroll(!!files);
+  const { viewport, dock, followEnd, showJump, visible, handlers } = useChatScroll(!!files);
   const update = useCallback(async () => {
     setLoading(true);
     const next = await request<Transcript | { unchanged: true }>({
@@ -820,7 +750,11 @@ export function Chat({ thread, control, media, request, back, revision, drafts }
         busy={loading || sending}
         back={back}
         changes={changes}
-        refresh={() => setRefresh((n) => n + 1)}
+        refresh={() => {
+          originals.clear();
+          version.current = undefined;
+          setRefresh((n) => n + 1);
+        }}
         visible={visible}
       />
       <div className="remote-scroll" ref={viewport} tabIndex={0} {...handlers}>
@@ -831,7 +765,8 @@ export function Chat({ thread, control, media, request, back, revision, drafts }
               {message.role !== "media" && <Turn role={message.role} text={message.text} />}
               {message.files?.map((file) => (
                 <Attachment
-                  key={file.id}
+                  key={data.scope + "/" + file.id}
+                  cache={originals}
                   file={file}
                   request={request}
                   thread={thread.id}
@@ -844,7 +779,7 @@ export function Chat({ thread, control, media, request, back, revision, drafts }
           {data && <TaskDetails data={data} allowed={allowed} busy={sending || loading} act={act} />}
         </div>
       </div>
-      <div className="remote-actions">
+      <div ref={dock} className="remote-actions">
         {showJump && (
           <button className="jump-latest" aria-label="Jump to latest" onClick={followEnd}>
             <ArrowDown size={20} />
