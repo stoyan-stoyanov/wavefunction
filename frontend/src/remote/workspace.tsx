@@ -1,19 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Archive,
-  ChevronDown,
-  CircleAlert,
-  CornerDownRight,
-  LoaderCircle,
-  Settings,
-  Pin,
-  RefreshCw,
-  Search,
-  X,
-} from "lucide-react";
+import { Settings, RefreshCw, Search, X } from "lucide-react";
+import { ProjectGroup, type Project } from "./sidebar";
+import { useNotifications } from "./notifications";
+import { usePull, useSwipeBack } from "./gestures";
 import { Input } from "../components/ui/input";
 import { RemoteSettings } from "./settings";
-import { ProjectIcon } from "../coding/project-appearance";
 import { Chat } from "./chat";
 import { InstallBanner } from "./install";
 import "../index.css";
@@ -33,11 +24,13 @@ export type Thread = {
   parent_thread_id?: string;
   status?: string;
 };
-type Project = { id: string; name: string; icon?: string; icon_color?: string; items: Thread[] };
 type Access = { control: boolean; media?: boolean };
 type Listing = Access & { projects?: Omit<Project, "items">[]; chats: Thread[]; next?: number };
 export type Request = <T>(message: Record<string, unknown>) => Promise<T | undefined>;
+export type Resume = { current?: string; drafts: Map<string, string>; interrupted?: boolean };
 export type Session = {
+  resume?: Resume;
+  onSelect?: (id?: string) => void;
   once: boolean;
   exit: () => void;
   rpc: (message: Record<string, unknown>) => Promise<{ error?: string } | undefined>;
@@ -45,112 +38,23 @@ export type Session = {
   revision: number;
 };
 
-function ProjectGroup({
-  project,
-  current,
-  query,
-  select,
-}: {
-  project: Project;
-  current?: string;
-  query: string;
-  select: (item: Thread) => void;
-}) {
-  const [collapsed, setCollapsed] = useState(false);
-  const visible = project.name.toLowerCase().includes(query)
-    ? project.items
-    : project.items.filter((item) => item.title.toLowerCase().includes(query));
-  if (query && !visible.length && !project.name.toLowerCase().includes(query)) return null;
-  const expanded = !!query || !collapsed;
-  function rows(archived: boolean) {
-    const items = visible.filter((item) => !!item.archived === archived);
-    const ids = new Set(items.map((item) => item.id));
-    const children = new Map<string, Thread[]>();
-    for (const item of items) {
-      const parent = item.parent_thread_id && ids.has(item.parent_thread_id) ? item.parent_thread_id : "";
-      if (!children.has(parent)) children.set(parent, []);
-      children.get(parent)!.push(item);
-    }
-    const ordered: Thread[] = [];
-    function append(id: string) {
-      for (const item of children.get(id) ?? []) {
-        ordered.push(item);
-        append(item.id);
-      }
-    }
-    append("");
-    return ordered.map((item) => (
-      <div key={item.id} className={current === item.id ? "coding-thread-row selected" : "coding-thread-row"}>
-        <button
-          aria-current={current === item.id ? "page" : undefined}
-          className="thread-select"
-          onClick={() => select(item)}
-          aria-label={item.title}
-        >
-          {item.helper && <CornerDownRight className="thread-branch" />}
-          <span className="thread-title">{item.title}</span>
-          <span className="thread-status">
-            {item.status?.startsWith("waiting") ? (
-              <CircleAlert className="thread-needs-input size-4" aria-label="Needs your input" />
-            ) : item.status === "running" || item.status === "queued" ? (
-              <LoaderCircle className="size-4 animate-spin" aria-label="Chat running" />
-            ) : item.pinned ? (
-              <Pin className="size-3.5" />
-            ) : null}
-          </span>
-        </button>
-      </div>
-    ));
-  }
-  const active = rows(false);
-  const archived = rows(true);
-  return (
-    <section className="sidebar-project">
-      <h2 className="project-group">
-        <button aria-expanded={expanded} onClick={() => setCollapsed(!collapsed)}>
-          <ChevronDown className={expanded ? "project-chevron" : "project-chevron -rotate-90"} />
-          <ProjectIcon icon={project.icon} color={project.icon_color} className="project-icon" />
-          <span className="truncate">{project.name}</span>
-        </button>
-      </h2>
-      {expanded && (
-        <div className="sidebar-project-chats">
-          {active}
-          {!visible.length && <p className="empty-project">No chats yet</p>}
-          {!!archived.length && (
-            <details open={query ? true : undefined}>
-              <summary>
-                <Archive size={14} />
-                Archived chats
-              </summary>
-              {archived}
-            </details>
-          )}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function Projects({
-  current,
-  request,
-  select,
-  revision,
-  openSettings,
-}: {
-  openSettings: () => void;
-  current?: string;
-  request: Request;
-  select: (thread: Thread, access: Access) => void;
-} & Pick<Session, "revision">) {
+function useProjects(request: Request, revision: number, visible: boolean, refresh: number) {
   const [projects, setProjects] = useState<Project[]>();
   const [access, setAccess] = useState<Access>({ control: false });
-  const [search, setSearch] = useState<string | null>(null);
-  const [refresh, setRefresh] = useState(0);
+
   const [syncing, setSyncing] = useState(true);
+  const loaded = useRef<number | undefined>(undefined);
   useEffect(() => {
+    if (!visible && refresh === loaded.current) return;
     let disposed = false;
+    let timer: number;
+    let delay = 4000;
+    async function tick() {
+      if (!document.hidden) await load();
+      if (disposed) return;
+      setSyncing(false);
+      if (visible) timer = window.setTimeout(tick, delay);
+    }
     async function load() {
       const groups = new Map<string, Project>();
       const threads = new Map<string, Thread>();
@@ -168,23 +72,53 @@ function Projects({
         if (!groups.has(id)) groups.set(id, { id, name: thread.project || "Unassigned", items: [] });
         groups.get(id)!.items.push(thread);
       }
+      delay = [...threads.values()].some(
+        (t) => t.status === "running" || t.status === "queued" || t.status?.startsWith("waiting"),
+      )
+        ? 4000
+        : 25000;
+      loaded.current = refresh;
       setAccess({ control: data.control, media: data.media });
       setProjects([...groups.values()]);
     }
-    void load().finally(() => {
-      if (!disposed) setSyncing(false);
-    });
+    void tick();
     return () => {
       disposed = true;
+      window.clearTimeout(timer);
     };
-  }, [request, revision, refresh]);
+  }, [request, revision, refresh, visible]);
+  return { projects, access, syncing, setSyncing };
+}
+
+function Projects({
+  current,
+  projects,
+  select,
+  syncing,
+  onRefresh,
+  openSettings,
+}: {
+  current?: string;
+  projects?: Project[];
+  select: (item: Thread) => void;
+  syncing: boolean;
+  onRefresh: () => void;
+  openSettings: () => void;
+}) {
+  const [search, setSearch] = useState<string | null>(null);
+  const pull = usePull(onRefresh);
   const query = search?.trim().toLowerCase() ?? "";
   const shown = projects?.filter(
     (p) => p.name.toLowerCase().includes(query) || p.items.some((t) => t.title.toLowerCase().includes(query)),
   );
   return (
     <aside className="coding-sidebar" aria-label="Projects sidebar">
-      <div className="sidebar-scroll">
+      <div className="sidebar-scroll" {...pull.handlers}>
+        {(pull.ready || (syncing && projects)) && (
+          <div role="status" className="pull-label">
+            {syncing ? "Refreshing…" : "Release to refresh"}
+          </div>
+        )}
         <div className="sidebar-section sidebar-projects-heading">
           <h1>Projects</h1>
           <button
@@ -198,11 +132,8 @@ function Projects({
           <button
             aria-label="Refresh projects"
             disabled={syncing}
-            className="icon-button"
-            onClick={() => {
-              setSyncing(true);
-              setRefresh((n) => n + 1);
-            }}
+            className="icon-button refresh-projects"
+            onClick={onRefresh}
           >
             <RefreshCw className={syncing ? "animate-spin" : ""} size={16} />
           </button>
@@ -235,13 +166,7 @@ function Projects({
           </div>
         )}
         {shown?.map((project) => (
-          <ProjectGroup
-            key={project.id}
-            current={current}
-            project={project}
-            query={query}
-            select={(item) => select(item, access)}
-          />
+          <ProjectGroup key={project.id} current={current} project={project} query={query} select={select} />
         ))}
         {shown && !shown.length && (
           <p className="empty-project">{query ? "No matching chats" : "No projects yet"}</p>
@@ -263,26 +188,25 @@ function Projects({
   );
 }
 
-const approvalsKey = "wavefunction.remote.approvals";
-function approvalAlertsEnabled() {
-  try {
-    return Notification.permission === "granted" && localStorage.getItem(approvalsKey) === "on";
-  } catch {
-    return false;
-  }
-}
-
-export function Workspace({ rpc, once, exit, paused, revision }: Session) {
-  const [selected, setSelected] = useState<{ thread: Thread } & Access>();
-  const [error, setError] = useState("");
+const wide = window.matchMedia("(min-width: 600px)");
+export function Workspace({ rpc, once, exit, paused, revision, resume, onSelect }: Session) {
+  const [memory] = useState<Resume>(() => resume ?? { drafts: new Map() });
+  const [selected, setSelected] = useState(memory.current);
+  const [error, setError] = useState(
+    memory.interrupted ? "Connection interrupted. Check the chat before trying again." : "",
+  );
   const [settings, setSettings] = useState(false);
-  const [alerts, setAlerts] = useState(approvalAlertsEnabled);
-  const cursor = useRef("");
+  const [split, setSplit] = useState(wide.matches);
+  useEffect(() => {
+    const resize = () => setSplit(wide.matches);
+    wide.addEventListener("change", resize);
+    return () => wide.removeEventListener("change", resize);
+  }, []);
   // Sidebar and chat can refresh together. The encrypted channel accepts one
   // outstanding request at a time, so send them in order, once each.
   const pending = useRef(Promise.resolve());
   const [listRefresh, setListRefresh] = useState(0);
-  const [drafts] = useState(() => new Map<string, string>());
+
   const request = useCallback(
     async <T,>(message: Record<string, unknown>) => {
       const reply = pending.current.then(() => rpc(message));
@@ -295,54 +219,55 @@ export function Workspace({ rpc, once, exit, paused, revision }: Session) {
         if (message.op !== "file") setError(result.error);
         return;
       }
+      // Don't leave a newly started task on the idle sidebar cadence.
+      if (
+        wide.matches &&
+        result &&
+        "accepted" in result &&
+        result.accepted &&
+        (message.op === "send" || message.op === "steer")
+      ) {
+        setListRefresh((n) => n + 1);
+      }
       return result as T;
     },
     [rpc],
   );
-  useEffect(() => {
-    try {
-      localStorage.setItem(approvalsKey, alerts ? "on" : "off");
-    } catch {
-      /* Current session only. */
-    }
-    if (!alerts) {
-      cursor.current = "";
-      return;
-    }
-    if (paused) return;
-    let disposed = false;
-    let timer: number;
-    async function check() {
-      const page = await request<{ cursor: string; items: { kind: string; thread: string }[] }>({
-        op: "notifications",
-        revision: cursor.current,
-      });
-      if (disposed) return;
-      if (page) {
-        cursor.current = page.cursor;
-        if (page.items.some((item) => item.kind === "approval")) {
-          const options = { body: "A task needs your approval.", tag: "wavefunction-approval" };
-          try {
-            const registration = await navigator.serviceWorker?.getRegistration();
-            if (disposed) return;
-            if (registration) await registration.showNotification("Wavefunction", options);
-            else new Notification("Wavefunction", options);
-          } catch {
-            /* The permission may have been revoked. */
-          }
-        }
-      }
-      if (!disposed) timer = window.setTimeout(check, 5000);
-    }
-    void check();
-    return () => {
-      disposed = true;
-      window.clearTimeout(timer);
-    };
-  }, [alerts, paused, request]);
+  const { projects, access, syncing, setSyncing } = useProjects(
+    request,
+    revision,
+    !paused && !settings && (split || !selected),
+    listRefresh,
+  );
+  const thread = projects?.flatMap((project) => project.items).find((item) => item.id === selected);
+  const open = useCallback(
+    (id?: string) => {
+      onSelect?.(id);
+      setSelected(id);
+      setSettings(false);
+      setError("");
+    },
+    [onSelect],
+  );
+  const notifyChat = useCallback(
+    (id: string) => {
+      open(id);
+      setListRefresh((n) => n + 1);
+    },
+    [open],
+  );
+  const { alerts, setAlerts } = useNotifications(request, paused, notifyChat);
+  function back() {
+    open();
+    if (split) setListRefresh((n) => n + 1);
+  }
+  const swipe = useSwipeBack(() => {
+    if (settings) setSettings(false);
+    else if (!split && selected) back();
+  });
   return (
     <>
-      <div className="remote-screen" inert={paused}>
+      <div className="remote-screen" inert={paused} {...swipe}>
         {error && (
           <div role="alert" className="remote-error">
             {error}
@@ -353,28 +278,28 @@ export function Workspace({ rpc, once, exit, paused, revision }: Session) {
         )}
         <div className="remote-panes" inert={settings}>
           <Projects
-            current={selected?.thread.id}
-            request={request}
-            revision={revision + listRefresh}
-            openSettings={() => setSettings(true)}
-            select={(thread, access) => {
-              setSelected({ thread, ...access });
-              setError("");
+            current={thread?.id}
+            projects={projects}
+            syncing={syncing}
+            onRefresh={() => {
+              if (!syncing) {
+                setSyncing(true);
+                setListRefresh((n) => n + 1);
+              }
             }}
+            openSettings={() => setSettings(true)}
+            select={(item) => open(item.id)}
           />
-          {selected ? (
+          {thread ? (
             <div className="remote-detail">
               <Chat
-                key={selected.thread.id}
-                {...selected}
+                key={thread.id}
+                thread={thread}
+                {...access}
                 request={request}
                 revision={revision}
-                drafts={drafts}
-                back={() => {
-                  setSelected(undefined);
-                  setListRefresh((n) => n + 1);
-                  setError("");
-                }}
+                drafts={memory.drafts}
+                back={back}
               />
             </div>
           ) : (

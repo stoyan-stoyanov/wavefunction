@@ -24,7 +24,11 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil(
     self.clients
-      .matchAll({ type: "window" })
-      .then((windows) => windows[0]?.focus()),
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((windows) => {
+        for (const client of windows)
+          client.postMessage(event.notification.data);
+        if (windows.length === 1) return windows[0].focus();
+      }),
   );
 });

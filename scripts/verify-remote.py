@@ -155,7 +155,7 @@ def check_chat_scroll(phone):
     header.wait_for(state="hidden")
     phone.mouse.wheel(0, -180)
     header.wait_for()
-    phone.mouse.wheel(0, -500)
+    phone.mouse.wheel(0, -1050)
     jump.click()
     jump.wait_for(state="hidden")
     header.wait_for(state="hidden")
@@ -233,11 +233,12 @@ def check_guest(browser, desktop, records):
     assert json.loads(records.read_text())["devices"] == {}
     click(guest, "Settings")
     click(guest, "Disconnect")
+    guest.get_by_role("button", name="Scan QR code").wait_for()
+    desktop.get_by_text("Paired devices", exact=True).wait_for(state="hidden", timeout=12000)
     guest.reload()
     guest.get_by_role("heading", name="Pair a device").wait_for()
     guest.get_by_role("button", name="Scan QR code").wait_for()
     assert guest.evaluate('document.documentElement.classList.contains("dark")')
-    desktop.get_by_text("Paired devices", exact=True).wait_for(state="hidden", timeout=12000)
     print("Connected once without a passkey. No pairing survived disconnect.", flush=True)
     return guest
 
@@ -270,6 +271,18 @@ def check(browser, ui, token, folder):
     phone = browser.new_page(viewport={"width": 390, "height": 844})
     phone.context.grant_permissions(["notifications"])
     phone.add_init_script("""
+      window.WebSocket = class extends WebSocket {
+        constructor(...args) {
+          super(...args);
+          window.fixtureConnection = this;
+        }
+      };
+      window.verifications = 0;
+      const verify = navigator.credentials.get.bind(navigator.credentials);
+      navigator.credentials.get = options => {
+        window.verifications++;
+        return verify(options);
+      };
       window.alerts = [];
       ServiceWorkerRegistration.prototype.showNotification = async (title, options) => {
         window.alerts.push([title, options.body]);
@@ -363,21 +376,33 @@ def check(browser, ui, token, folder):
     # The Projects header renders before the list arrives. Advancing time
     # during that request would trigger its timeout instead of a heartbeat.
     phone.get_by_role("heading", name="Sandbox project", exact=True).wait_for()
-    # No transcript poll runs on Projects. A remembered browser must still
-    # contact the desktop before the transport's two-minute read timeout.
+    # Reading without interacting shouldn't lock a remembered device.
     with connection.value.expect_event("framesent", timeout=5000):
-        phone.clock.fast_forward(65000)
+        phone.clock.fast_forward(310000)
     print("Changed permissions live, disconnected both devices and resumed only the saved one.", flush=True)
     click(phone, "Welcome to Wavefunction")
     phone.get_by_role("button", name="Message Wavefunction").wait_for()
+    click(phone, "Message Wavefunction")
+    draft = phone.get_by_role("textbox", name="Message")
+    draft.fill("A draft for this pairing only")
+    before = phone.evaluate("window.verifications")
+    phone.context.set_offline(True)
+    phone.evaluate("window.fixtureConnection.close()")
+    phone.get_by_text("Reconnecting…", exact=True).wait_for()
+    assert not draft.count()
+    phone.context.set_offline(False)
+    phone.wait_for_function("count => window.verifications > count", arg=before)
+    click(phone, "Message Wavefunction")
+    assert draft.input_value() == "A draft for this pairing only"
+    click(phone, "Close message input")
+    print("Verified the passkey again and restored the same chat and draft.", flush=True)
     click(phone, "Back to projects")
     phone.get_by_role("heading", name="Projects").wait_for()
     click(phone, "Settings")
     phone.get_by_role("checkbox", name="Approval requests").click()
     phone.wait_for_function("""() => localStorage.getItem("wavefunction.remote.approvals") === "on" """)
     click(phone, "Disconnect")
-    phone.reload()
-    click(phone, "Unlock")
+    click(phone, "Sign in with passkey")
     click(phone, "Welcome to Wavefunction")
     phone.get_by_role("article", name="Welcome to Wavefunction").wait_for()
     print("Both projects were visible. Reconnected with the saved passkey.", flush=True)
@@ -418,6 +443,24 @@ def check(browser, ui, token, folder):
     click(phone, "Send")
     phone.get_by_text("Added a greeting test", exact=False).wait_for()
     assert "{name[1:]}" in (folder / "app.py").read_text()
+    click(phone, "Message Wavefunction")
+    message.fill("fixture: files")
+    click(phone, "Send")
+    click(phone, "Preview dashboard.html")
+    preview = phone.get_by_role("dialog", name="dashboard.html").frame_locator("iframe")
+    preview.get_by_text("Static page.", exact=True).wait_for()
+    click(phone, "Close preview")
+    click(phone, "Preview report.pdf")
+    phone.get_by_text("Page 1 of 3", exact=True).wait_for()
+    with phone.expect_download() as original:
+        click(phone, "Download report.pdf")
+    assert original.value.path().read_bytes() == (folder / "out" / "report.pdf").read_bytes()
+    click(phone, "Close preview")
+    print("Opened static HTML and a PDF, then verified the downloaded original.", flush=True)
+    click(phone, "Message Wavefunction")
+    message.fill("fixture: transcript")
+    click(phone, "Send")
+    phone.get_by_text("System 18: scrolling verification", exact=True).wait_for()
     check_chat_scroll(phone)
     (folder / ".env.local").write_text("private synthetic marker")
     click(phone, "Changes")
