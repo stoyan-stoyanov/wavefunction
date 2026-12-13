@@ -6,6 +6,17 @@ import Security
 import UIKit
 #endif
 
+extension Pairing {
+    func resumeProof(for hello: Reply) -> String? {
+        guard let sessionID, sessionID == hello.sessionID, let sessionKey,
+              let key = Data(base64URL: sessionKey), key.count == 32,
+              let challenge = hello.challenge else { return nil }
+        let message = Data("wavefunction/resume/\(challenge)".utf8)
+        let mac = HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: key))
+        return mac.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
 enum DeviceStore {
     private static let query: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,

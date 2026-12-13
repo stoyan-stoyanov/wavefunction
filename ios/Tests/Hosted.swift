@@ -21,6 +21,12 @@ import Foundation
         else { throw LinkError.invalid }
         precondition(Pairing(invitation: text + ".") == nil)
         precondition(Pairing(invitation: text.replacingOccurrences(of: Pairing.host, with: "other.invalid")) == nil)
+        var remembered = Pairing(invitation: text)!
+        remembered.sessionID = "same-device"
+        remembered.sessionKey = Data(repeating: 0, count: 32).base64URL
+        let challenge = Reply(sessionID: "same-device", challenge: "hello")
+        precondition(remembered.resumeProof(for: challenge) == "d8c32cc41bcff394ac1da7fb7d2ef8845918f42a48c6d80bed9a3b2100e03841")
+        precondition(remembered.resumeProof(for: Reply(sessionID: "other", challenge: "hello")) == nil)
         let remote = Remote(saved: nil)
         remote.scan(text)
         try await wait(remote) { remote.phase == .choice }
@@ -118,7 +124,7 @@ import Foundation
         let diff = try await remote.request(["op": "diff", "path": "app.py", "thread": codeChat.id, "scope": current.scope]).verifiedReply()
         guard diff.diff?.contains("{name[1:]}") == true else { throw LinkError.invalid }
         guard remote.supportsMedia else { throw LinkError.invalid }
-        for prompt in ["fixture: files", "fixture: media"] {
+        for prompt in ["fixture: files", "fixture: media", "fixture: transcript long"] {
             guard let command = current.command(for: codeChat.id, .message(prompt)),
                   try await remote.request(command).verifiedReply().accepted == true else { throw LinkError.invalid }
             for _ in 0..<30 {
@@ -127,6 +133,9 @@ import Foundation
                 try await Task.sleep(for: .milliseconds(300))
             }
         }
+        guard let last = current.messages.last, last.text.utf8.count > 350_000,
+              last.text.contains("System 30: scrolling verification"),
+              last.text.hasSuffix("\n```") else { throw LinkError.invalid }
         let files = current.messages.flatMap { $0.files ?? [] }
         let source = ChatFiles(remote: remote, thread: codeChat.id, scope: current.scope)
         for (name, prefix) in [("dashboard.html", "<!doctype"), ("totals.csv", "region,"),

@@ -6,6 +6,8 @@ struct Pairing: Codable, Equatable, Sendable {
     let route: String
     let pin: String
     let secret: String
+    var sessionID: String?
+    var sessionKey: String?
 
     init?(invitation: String) {
         guard invitation.hasPrefix(Self.prefix) else { return nil }
@@ -43,6 +45,10 @@ enum LinkError: Error, LocalizedError {
 struct Reply: Decodable, Sendable {
     var error: String?
     var closed: Bool?
+    var rolling: Bool?
+    var sessionID: String?
+    var sessionKey: String?
+    var longChats: Bool?
     var challenge: String?
     var credential: String?
     var once: Bool?

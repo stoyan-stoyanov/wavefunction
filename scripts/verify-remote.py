@@ -363,6 +363,7 @@ def check(browser, ui, token, folder):
     phone.get_by_text("Disconnected", exact=True).wait_for(timeout=6000)
     saved = json.loads(records.read_text())
     assert not saved["active"]
+    assert all("session" not in device for device in saved["devices"].values())
     (device,) = saved["devices"].values()
     assert (device["name"], device["icon"], device["color"]) == ("Work laptop", "laptop", "green")
     assert device["control"] and device["last_connected"]
@@ -391,11 +392,11 @@ def check(browser, ui, token, folder):
     phone.get_by_text("Reconnecting…", exact=True).wait_for()
     assert not draft.count()
     phone.context.set_offline(False)
-    phone.wait_for_function("count => window.verifications > count", arg=before)
     click(phone, "Message Wavefunction")
     assert draft.input_value() == "A draft for this pairing only"
+    assert phone.evaluate("window.verifications") == before
     click(phone, "Close message input")
-    print("Verified the passkey again and restored the same chat and draft.", flush=True)
+    print("Restored the same chat and draft without another passkey.", flush=True)
     click(phone, "Back to projects")
     phone.get_by_role("heading", name="Projects").wait_for()
     click(phone, "Settings")
@@ -405,7 +406,12 @@ def check(browser, ui, token, folder):
     click(phone, "Sign in with passkey")
     click(phone, "Welcome to Wavefunction")
     phone.get_by_role("article", name="Welcome to Wavefunction").wait_for()
-    print("Both projects were visible. Reconnected with the saved passkey.", flush=True)
+    assert phone.evaluate("window.verifications") == before + 1
+    print("Disconnect required the saved passkey again.", flush=True)
+    phone.reload()
+    click(phone, "Welcome to Wavefunction")
+    assert phone.evaluate("window.verifications") == 0
+    print("Reopened a remembered session without another passkey.", flush=True)
     message = phone.get_by_role("textbox", name="Message")
     click(phone, "Message Wavefunction")
     mode = phone.get_by_role("combobox", name="Access mode")
@@ -458,9 +464,9 @@ def check(browser, ui, token, folder):
     click(phone, "Close preview")
     print("Opened static HTML and a PDF, then verified the downloaded original.", flush=True)
     click(phone, "Message Wavefunction")
-    message.fill("fixture: transcript")
+    message.fill("fixture: transcript long")
     click(phone, "Send")
-    phone.get_by_text("System 18: scrolling verification", exact=True).wait_for()
+    phone.get_by_text("System 30: scrolling verification", exact=True).wait_for()
     check_chat_scroll(phone)
     (folder / ".env.local").write_text("private synthetic marker")
     click(phone, "Changes")
@@ -518,12 +524,86 @@ def check_packaged(api, token):
             browser.close()
 
 
+async def check_idle_session():
+    """Advance only the desktop clock. Never wait a real day or change the system clock."""
+    import hmac
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from wavefunction.remote import Remote
+    from wavefunction.remote_channel import Channel, encode
+
+    with tempfile.TemporaryDirectory() as tmp:
+        settings = SimpleNamespace(
+            data_dir=Path(tmp),
+            remote_origin="https://example.org",
+            remote_relay="wss://example.org/v1",
+            desktop_token="test",
+            development_auth_bypass=False,
+        )
+        remote = Remote(SimpleNamespace(settings=settings))
+        day = 86_400
+        key = secrets.token_bytes(32)
+        session = {"id": "test", "key": encode(key), "until": day}
+        device = {"session": session, "credential": "saved"}
+        remote.save({"phone": device}, active=True)
+        now = day - 1
+        with patch("wavefunction.remote.time") as clock, patch("wavefunction.remote_channel.time") as auth:
+            clock.time.side_effect = auth.time.side_effect = lambda: now
+            channel = AsyncMock()
+
+            async def activity():
+                nonlocal now
+                yield {"op": "ping", "id": 1}
+                assert session["until"] == day
+                for index in (2, 3):
+                    yield {"op": "ping", "id": index, "active": True}
+                    assert session["until"] == now + day
+                    now += day - 1
+                now += 1
+                yield {"op": "ping", "id": 4, "active": True}
+
+            requests = activity()
+            channel.read = requests.__anext__
+            await remote.serve(channel, "phone", device)
+            assert channel.send.await_count == 3 and session["until"] == now
+            assert json.loads(remote.path.read_text())["devices"]["phone"]["session"] == session
+
+            async def proof():
+                challenge = channel.send.call_args.args[0]["challenge"]
+                message = b"wavefunction/resume/" + challenge.encode()
+                return {"resumeProof": hmac.digest(key, message, "sha256").hex()}
+
+            channel.read = AsyncMock(side_effect=proof)
+            try:
+                await Channel.unlock(channel, remote.origin, device, pairing=False)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("An expired session reconnected")
+            now -= 1
+            assert await Channel.unlock(channel, remote.origin, device, pairing=False)
+            channel.read.side_effect = None
+            channel.read.return_value = await proof()
+            try:
+                await Channel.unlock(channel, remote.origin, device, pairing=False)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("A prior challenge was replayed")
+    print("Verified rolling daily use, idle expiry and fresh session proofs.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--local", action="store_true")
     mode.add_argument("--backend", type=Path, help="test hosted pairing with a packaged engine")
     args = parser.parse_args()
+    if not args.backend:
+        import asyncio
+
+        asyncio.run(check_idle_session())
     with tempfile.TemporaryDirectory(prefix="wavefunction-remote-") as tmp, ExitStack() as stack:
         token = secrets.token_hex(32)
         api_port = port()

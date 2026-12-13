@@ -8,6 +8,11 @@ import SwiftUI
     var body: some Scene {
         WindowGroup {
             Root(remote: remote)
+                .task {
+                    if remote.phase == .start, remote.saved?.sessionKey != nil {
+                        remote.unlock()
+                    }
+                }
                 .preferredColorScheme(appearance == "System" ? nil : appearance == "Light" ? .light : .dark)
                 .onChange(of: scene) { _, phase in remote.setActive(phase == .active) }
                 .overlay {

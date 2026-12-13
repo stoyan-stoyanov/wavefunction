@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
@@ -17,6 +18,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from OpenSSL import SSL
 from webauthn import verify_authentication_response, verify_registration_response
+
+SESSION_SECONDS = 24 * 60 * 60
 
 
 def encode(data: bytes) -> str:
@@ -116,10 +119,16 @@ class Channel:
         if not hmac.compare_digest((await self.read())["proof"], proof("browser")):
             raise ValueError("Wrong pairing")
 
-    async def send(self, message: dict) -> None:
+    async def send(self, message: dict, *, transcript: bool = False) -> None:
         data = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
-        if len(data) > 350_000:
+        if len(data) > (16 << 20 if transcript else 350_000):
             data = b'{"error":"The result is too large to display remotely."}\n'
+        # A transcript is one JSON line. Only the TLS writes are split, so a
+        # multibyte character or Markdown block can cross any frame boundary.
+        for offset in range(0, len(data), 230_000):
+            await self.write(data[offset : offset + 230_000])
+
+    async def write(self, data: bytes) -> None:
         # Pace consecutive downloads and transcript polls together. The relay
         # replenishes 256 bytes/ms including TLS and per-frame overhead.
         loop = asyncio.get_running_loop()
@@ -150,13 +159,36 @@ class Channel:
         credential_id = device.get("credential")
         if pairing == bool(credential_id):
             raise ValueError("Invalid pairing state")
-        await self.send(
-            {"challenge": encode(challenge), "credential": credential_id, "once": pairing, "protocol": 1}
-        )
+        hello = {
+            "challenge": encode(challenge),
+            "credential": credential_id,
+            "once": pairing,
+            "protocol": 1,
+            "rolling": True,
+        }
+        session = device.get("session")
+        if not pairing and session and session["until"] > time.time():
+            hello["sessionID"] = session["id"]
+        await self.send(hello)
         response = await self.read()
         if pairing and response == {"once": True}:
             return False
+        if "resumeProof" in response:
+            if not session or "sessionID" not in hello or time.time() >= session["until"]:
+                raise ValueError("Session expired")
+            message = b"wavefunction/resume/" + encode(challenge).encode()
+            expected = hmac.digest(decode(session["key"]), message, "sha256").hex()
+            if not hmac.compare_digest(response["resumeProof"], expected):
+                raise ValueError("Wrong session")
+            return True
         verify_passkey(origin, device, challenge, response["credential"])
+        device.pop("session", None)
+        if response.get("remember") is True:
+            device["session"] = {
+                "id": secrets.token_hex(16),
+                "key": encode(secrets.token_bytes(32)),
+                "until": time.time() + SESSION_SECONDS,
+            }
         return True
 
 

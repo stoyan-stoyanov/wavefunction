@@ -37,10 +37,11 @@ The app targets iOS and iPadOS 26 or later and builds for arm64.
 With **Connect once**, the session ends after five minutes without interaction
 or 30 minutes total. Quitting the app ends the one-time connection.
 
-With **Remember this device**, you can watch a task without tapping to stay
-connected. If the Mac closes the connection while the app is in the background,
-or its 30-minute session ends, the app requests your passkey automatically.
-After verification it reopens the chat if it's still available. Text drafts
+With **Remember this device**, opening or using the app resets a 24-hour
+inactivity timer. You can reopen the app and reconnect during that time without
+a passkey prompt. Background updates do not extend access. After 24 hours of
+inactivity, **Disconnect**, or turning Remote Control off on the Mac, sign in
+with your passkey. Approvals still need a fresh passkey check. Text drafts
 stay in memory during reconnection. Check the chat before retrying an interrupted
 send. The app never resends it automatically.
 

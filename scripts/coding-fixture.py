@@ -466,14 +466,15 @@ class FixtureModel(ScriptedModel):
             elif prompt.startswith("fixture: transcript"):
                 self.script = [
                     AIMessage(
-                        content="\n\n".join(
+                        content=(("Wave 🌊 " * 100 + "\n\n") * 360 if prompt.endswith("long") else "")
+                        + "\n\n".join(
                             f"## System {index}: scrolling verification\n\n"
                             "This synthetic response checks the conversation boundary. Text, headings, "
                             "and code should fade within the history without crossing the toolbar divider.\n\n"
                             "- Repository files remain scoped to the selected project.\n"
                             "- Independent chats preserve their own drafts and tool context.\n\n"
                             "```python\ndef verify_boundary():\n    return 'The divider stays clear'\n```"
-                            for index in range(1, 19)
+                            for index in range(1, 31 if prompt.endswith("long") else 19)
                         )
                     )
                 ]

@@ -39,6 +39,7 @@ The tests drive the HTTP API, so find a behavior's tests by its route or name, n
 - Real accounts, the Keychain, credentials and user repositories stay out of ordinary tests.
 - Live connector checks (`npm run test:connectors:live`) are opt-in and never use real account mutations as fixtures.
 - `HTTPServer` hostname lookup can stall 35 s on macOS CI. `conftest.py` stubs `socket.getfqdn`, the OAuth callback skips it and test subprocesses use `socketserver`.
+- A Remote chat response is one JSON line across paced TLS writes. Keep its byte limit in sync with the browser and iOS Go scanners.
 - Remote uses `_send(source="remote", message_files=…)`. Keep legacy `folder_grants`.
 - Edit devices in place. Never persist guests.
 - Passkey prompts pause guest pings. Honor the challenge deadline.
