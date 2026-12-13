@@ -10,6 +10,10 @@ if [ "${VERCEL:-}" = 1 ]; then
   export PATH="$build/go/bin:$PATH" GOROOT="$build/go"
 fi
 mkdir -p dist
+# Ship the same checksum-verified offline diagram renderer as the native app.
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/wavefunction-diagrams"
+mkdir -p "$cache"
+DERIVED_FILE_DIR="$cache" TARGET_BUILD_DIR="$PWD" UNLOCALIZED_RESOURCES_FOLDER_PATH=dist sh ../ios/build-diagrams.sh
 node ../frontend/build-remote.mjs
 cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/
 cp "$(go env GOROOT)/LICENSE" dist/go-license.txt

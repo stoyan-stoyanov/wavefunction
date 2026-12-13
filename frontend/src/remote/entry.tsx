@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { Workspace, type Session } from "./workspace";
+import { Workspace, type Resume, type Session } from "./workspace";
 
 // Load the decoder only after the user asks to scan in the browser or installed app.
 export async function scan(video: HTMLVideoElement, signal: AbortSignal) {
@@ -36,19 +36,63 @@ export async function scan(video: HTMLVideoElement, signal: AbortSignal) {
   }
 }
 
-export function workspace(main: HTMLElement, rpc: Session["rpc"], once: boolean, exit: () => void) {
+export function workspace(
+  main: HTMLElement,
+  rpc: Session["rpc"],
+  once: boolean,
+  exit: () => void,
+  resume: Resume = { drafts: new Map() },
+) {
   const root = createRoot(main);
   let revision = 0;
-  function render(paused: boolean) {
-    root.render(<Workspace rpc={rpc} once={once} exit={exit} paused={paused} revision={revision} />);
+  let paused = false;
+  let mutation = false;
+  async function request(message: Record<string, unknown>) {
+    if (paused) return;
+    mutation = !["chat", "list", "changes", "diff", "file", "notifications"].includes(String(message.op));
+    try {
+      return await rpc(message);
+    } finally {
+      mutation = false;
+    }
   }
-  render(false);
+  function selected(id?: string) {
+    resume.current = id;
+  }
+  function render() {
+    root.render(
+      <Workspace
+        rpc={request}
+        once={once}
+        exit={exit}
+        paused={paused}
+        revision={revision}
+        resume={resume}
+        onSelect={selected}
+      />,
+    );
+  }
+  function close() {
+    paused = true;
+    root.unmount();
+  }
+  render();
   return {
-    close: () => root.unmount(),
-    pause: () => render(true),
+    close,
+    suspend: () => {
+      resume.interrupted = mutation;
+      close();
+      return resume;
+    },
+    pause: () => {
+      main.querySelector<HTMLDialogElement>("dialog[open]")?.close();
+      paused = true;
+      render();
+    },
     refresh: () => {
       revision++;
-      render(false);
+      paused = false;
+      render();
     },
   };
 }

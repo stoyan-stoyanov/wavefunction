@@ -5,9 +5,9 @@ set -eu
 cd "$(dirname "$0")/.."
 base=${1:-${VERCEL_GIT_PREVIOUS_SHA:-}}
 [ -n "$base" ] || exit 1
-git diff --quiet "$base" HEAD -- remote/ ios/apple-app-site-association frontend/build-remote.mjs \
+git diff --quiet "$base" HEAD -- remote/ ios/apple-app-site-association ios/build-diagrams.sh frontend/build-remote.mjs \
   frontend/package.json frontend/package-lock.json frontend/src/remote/ \
-  frontend/src/components/ui/input.tsx frontend/src/index.css \
+  frontend/src/coding/pdf-viewer.tsx frontend/src/coding/pdf-viewer.css frontend/src/components/ui/button.tsx frontend/src/components/ui/input.tsx frontend/src/index.css \
   frontend/src/lib/platform.ts frontend/src/lib/utils.ts \
   frontend/src/coding/chat-parts.tsx frontend/src/coding/run-status.ts \
   frontend/src/coding/project-appearance.tsx frontend/src/coding/project-icons.ts \

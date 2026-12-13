@@ -9,6 +9,10 @@ if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 const main = document.querySelector("main");
 let ui,
+  sessionStarted,
+  restore,
+  autoUnlock = false,
+  channelReady = false,
   idleUntil,
   guestUntil,
   heartbeat,
@@ -97,14 +101,13 @@ function store(value) {
   });
 }
 function resetTimer() {
-  if (!active || document.hidden) return;
+  if (!active || !once || document.hidden) return;
   idleUntil = Date.now() + 300000;
   clearTimeout(timer);
   timer = setTimeout(expire, 300000);
 }
 function expire() {
-  if (once) finish("Disconnected", "Scan a new code to connect again.");
-  else finish("Remote locked", "Unlock again to continue.");
+  finish("Disconnected", "Scan a new code to connect again.");
 }
 
 function finish(
@@ -128,18 +131,51 @@ function finish(
   settled?.({ error: "Disconnected" });
   ui?.close();
   ui = null;
-  gate(title, body, button("Return to Remote", reload, "primary"));
+  restore = undefined;
+  reconnecting = autoUnlock = false;
+  pair = null;
+  guestUntil = idleUntil = undefined;
+  once = false;
+  phase = "disconnected";
+  function restart(scanCode) {
+    if (active) return;
+    active = true;
+    if (scanCode) return scanInvitation();
+    autoUnlock = true;
+    boot().catch(() => finish("Couldn’t open Remote"));
+  }
+  gate(
+    title,
+    body,
+    ...(saved
+      ? [button("Sign in with passkey", () => restart(false), "primary")]
+      : []),
+    button("Scan QR code", () => restart(true), saved ? "" : "primary"),
+  );
   if (saved) main.append(forgetButton());
 }
 
 function recover() {
   if (!active) return;
-  if (!guestUntil || !ui) return finish();
-  if (Date.now() >= Math.min(guestUntil, idleUntil)) return expire();
+  if (!ui && !reconnecting) return finish();
+  if (once && (!guestUntil || Date.now() >= Math.min(guestUntil, idleUntil)))
+    return expire();
   attempt++;
   phase = "paused";
   socket?.close();
-  ui.pause();
+  if (once) ui.pause();
+  else if (ui) {
+    // Drop the authenticated interface. Only the selected ID and unsent text
+    // survive, in this tab, while we prove the same pairing on a new channel.
+    restore = ui.suspend();
+    ui = null;
+    autoUnlock = true;
+    gate(
+      "Reconnecting…",
+      "",
+      button("Disconnect", () => finish()),
+    );
+  }
   // Drop any outstanding operation. Refreshing state is safe, resending a
   // message, answer, or stop after an ambiguous disconnect is not.
   settled?.();
@@ -148,8 +184,9 @@ function recover() {
 }
 
 async function rpc(message) {
+  const connection = socket;
   if (ping) await ping;
-  if (!active || phase !== "chat") return;
+  if (!active || phase !== "chat" || socket !== connection) return;
   if (settled) return { error: "Connection busy. Try again." };
   if (socket.readyState !== WebSocket.OPEN) {
     recover();
@@ -186,8 +223,11 @@ async function rpc(message) {
 }
 
 function checkConnection() {
-  if (!active || !ui || document.hidden) return;
-  if (Date.now() >= idleUntil || (guestUntil && Date.now() >= guestUntil))
+  if (!active || (!ui && !reconnecting) || document.hidden) return;
+  if (
+    once &&
+    (Date.now() >= idleUntil || (guestUntil && Date.now() >= guestUntil))
+  )
     return expire();
   if (phase === "paused") {
     if (navigator.onLine) joinRelay();
@@ -195,6 +235,7 @@ function checkConnection() {
   }
   if (phase !== "chat") return;
   if (socket.readyState !== WebSocket.OPEN) return recover();
+  if (!once && Date.now() - sessionStarted >= 1800000) return recover();
   if (!settled && Date.now() - lastExchange >= (guestUntil ? 3500 : 25000)) {
     ping = rpc({ op: "ping" }).finally(() => {
       ping = null;
@@ -246,8 +287,9 @@ async function credentialFor(data) {
   return pass.toJSON();
 }
 async function passkey(data) {
+  const connection = socket;
   const credential = await credentialFor(data);
-  if (active) send(JSON.stringify({ credential }));
+  if (active && socket === connection) send(JSON.stringify({ credential }));
 }
 
 async function verifiedRequest(message) {
@@ -277,13 +319,14 @@ function forgetButton() {
 
 function chooseAccess(data) {
   phase = "choose";
+  const connection = socket;
   const authenticate = () => {
-    if (phase !== "choose") return;
+    if (phase !== "choose" || connection !== socket) return;
     if (pair && saved && !confirm("Replace the saved desktop on this device?"))
       return;
     phase = pair ? "compare" : "unlock";
     passkey(data).catch(() => {
-      if (!active) return;
+      if (!active || connection !== socket) return;
       chooseAccess(data);
       main.append(
         node("small", "Passkey unavailable or cancelled. You can try again."),
@@ -292,10 +335,19 @@ function chooseAccess(data) {
     gate("Waiting for your passkey…", "Follow the prompt on this device.");
   };
   if (!pair) {
+    if (autoUnlock && !document.hidden) {
+      autoUnlock = false;
+      return authenticate();
+    }
+    autoUnlock = false;
     gate(
       "Unlock Wavefunction",
       "Use your passkey to open your chats.",
-      button("Unlock", authenticate, "primary"),
+      button(
+        reconnecting ? "Sign in with passkey" : "Unlock",
+        authenticate,
+        "primary",
+      ),
       forgetButton(),
     );
   } else if (data.once) {
@@ -327,9 +379,11 @@ function openChats() {
   if (!active) return;
   phase = "chat";
   sequence = 0;
-  lastExchange = Date.now();
-  if (reconnecting) {
-    reconnecting = false;
+  sessionStarted = lastExchange = Date.now();
+  pair = null;
+  reconnecting = false;
+  autoUnlock = false;
+  if (ui) {
     ui.refresh();
     return;
   }
@@ -341,22 +395,27 @@ function openChats() {
         ? "Scan a new code to connect again."
         : "Your tasks can keep running on the desktop.",
     );
-  for (const event of ["pointerdown", "keydown", "wheel"])
-    window.addEventListener(event, resetTimer, {
-      passive: true,
-      capture: true,
-    });
+  if (once)
+    for (const event of ["pointerdown", "keydown", "wheel"])
+      window.addEventListener(event, resetTimer, {
+        passive: true,
+        capture: true,
+      });
   resetTimer();
-  // Projects and Changes do not poll. Stay within the desktop read timeout
-  // (12 s for a guest, 120 s for a saved device) without extending idle time.
+  // Keep a quiet session alive without extending one-time access.
+  clearInterval(heartbeat);
   heartbeat = setInterval(checkConnection, guestUntil ? 4000 : 30000);
-  ui = workspace(main, verifiedRequest, once, exit);
+  ui = workspace(main, verifiedRequest, once, exit, restore);
+  restore = undefined;
 }
 
 async function receive(data, ws) {
   if (ws !== socket || !active) return;
   if (data.closed) {
-    socket.close();
+    // An explicit stop or revocation clears everything immediately. A saved
+    // session reaching the desktop's 30-minute limit needs a fresh passkey.
+    if (!once && phase === "chat" && Date.now() - sessionStarted >= 1799000)
+      return recover();
     return finish();
   }
   if (phase === "proof") {
@@ -379,13 +438,14 @@ async function receive(data, ws) {
   } else if (
     phase === "verify" &&
     reconnecting &&
+    once &&
     data.resumed &&
     data.unlocked
   ) {
     openChats();
   } else if (
     phase === "verify" &&
-    !reconnecting &&
+    !once &&
     data.challenge &&
     Boolean(data.credential) !== Boolean(pair)
   ) {
@@ -414,11 +474,14 @@ async function receive(data, ws) {
     openChats();
   } else if (phase === "pairing" && !once && data.paired) {
     phase = "saving";
-    await store({
+    const paired = {
       route: data.paired,
       pin: device.pin,
       key: await importKey(data.secret),
-    });
+    };
+    await store(paired);
+    if (!active || socket !== ws) return;
+    device = paired;
     saved = true;
     if (data.unlocked) {
       if (socket.readyState !== WebSocket.OPEN) return finish();
@@ -444,6 +507,7 @@ async function connect() {
   const status = node("p", "Connecting to your computer…", "connecting");
   status.setAttribute("role", "status");
   gate("Opening Wavefunction", "Keep the desktop app open.", status);
+  if (channelReady) return joinRelay(status);
   const go = new Go();
   const wasm = await WebAssembly.instantiateStreaming(
     fetch("/channel.wasm"),
@@ -451,6 +515,7 @@ async function connect() {
   );
   if (!active) return;
   go.run(wasm.instance);
+  channelReady = true;
   joinRelay(status);
 }
 
@@ -502,10 +567,11 @@ function joinRelay(status) {
       if (!current() || socket !== ws) return;
       if (
         (!joined && (event.code === 4404 || event.code === 1006)) ||
-        (reconnecting && phase !== "chat")
+        (reconnecting && ["joining", "proof", "verify"].includes(phase))
       )
         return retry();
       clearTimeout(timeout);
+      if (phase === "choose" || phase === "unlock") return finish();
       if (phase !== "saving") recover();
     };
     ws.onmessage = (event) => {
@@ -526,7 +592,7 @@ function joinRelay(status) {
           if (!current() || socket !== ws) return;
           receive(JSON.parse(msg), ws)
             .then(() => {
-              if (current() && (phase === "chat" || phase === "choose"))
+              if (current() && ["chat", "choose", "unlock"].includes(phase))
                 clearTimeout(timeout);
             })
             .catch(() => {
@@ -599,7 +665,7 @@ async function scanInvitation() {
 }
 
 async function boot() {
-  if (invitation && !pair)
+  if (invitation && !pair && phase === undefined)
     return finish("Invalid invitation", "Scan a new QR code on the desktop.");
   // Storage is optional when connecting just once.
   const stored = pair ? await store().catch(() => null) : await store();
@@ -615,7 +681,9 @@ async function boot() {
   offerScan();
 }
 function foreground() {
-  if (!ui || document.hidden || !active) return;
+  if ((!ui && !reconnecting) || document.hidden || !active) return;
+  if (!once && phase === "chat" && Date.now() - lastExchange >= 120000)
+    return recover();
   checkConnection();
   if (active && phase === "chat") ui.refresh();
 }

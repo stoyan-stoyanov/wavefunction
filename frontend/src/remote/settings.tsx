@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Lock, LogOut, Moon, Sun } from "lucide-react";
+import { choices, type Alerts } from "./notifications";
 import type { Session } from "./workspace";
 
 const system = window.matchMedia("(prefers-color-scheme: dark)");
@@ -22,8 +23,8 @@ system.addEventListener("change", applyTheme);
 
 type Props = Pick<Session, "once" | "exit"> & {
   back: () => void;
-  alerts: boolean;
-  setAlerts: (value: boolean) => void;
+  alerts: Alerts;
+  setAlerts: (value: Alerts) => void;
 };
 
 export function RemoteSettings({ back, once, exit, alerts, setAlerts }: Props) {
@@ -71,25 +72,27 @@ export function RemoteSettings({ back, once, exit, alerts, setAlerts }: Props) {
         {"Notification" in window && (
           <>
             <h2>Notifications</h2>
-            <label className="setting-row">
-              Approval requests
-              <input
-                type="checkbox"
-                checked={alerts}
-                onChange={async (event) => {
-                  if (!event.target.checked) {
-                    setAlerts(false);
-                    return;
-                  }
-                  const status =
-                    Notification.permission === "default"
-                      ? await Notification.requestPermission()
-                      : Notification.permission;
-                  setPermission(status);
-                  setAlerts(status === "granted");
-                }}
-              />
-            </label>
+            {(Object.keys(choices) as (keyof Alerts)[]).map((kind) => (
+              <label className="setting-row" key={kind}>
+                {choices[kind]}
+                <input
+                  type="checkbox"
+                  checked={alerts[kind]}
+                  onChange={async (event) => {
+                    const checked = event.target.checked;
+                    if (checked && kind !== "sound") {
+                      const status =
+                        Notification.permission === "default"
+                          ? await Notification.requestPermission()
+                          : Notification.permission;
+                      setPermission(status);
+                      if (status !== "granted") return;
+                    }
+                    setAlerts({ ...alerts, [kind]: checked });
+                  }}
+                />
+              </label>
+            ))}
             <p>
               {permission === "denied"
                 ? "Allow notifications in your browser settings."

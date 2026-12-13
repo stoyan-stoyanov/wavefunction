@@ -2,7 +2,7 @@
 
 React, TypeScript (strict, no `any`), Vite, zustand and Tailwind. Read the root [AGENTS.md](../AGENTS.md) first.
 
-The phone client (`src/remote`) shares `coding/chat-parts.tsx` with desktop. Keep pairing keys out of React and keep the chat mounted when the transport reconnects.
+The phone client (`src/remote`) shares `coding/chat-parts.tsx` with desktop. Keep pairing keys out of React and keep the chat mounted during one-time recovery. For remembered devices, unmount before passkey verification and restore only text drafts and the selected chat ID after the same pairing unlocks. Classify helper subtrees before applying archive and search filters.
 
 Home Screen apps can have separate storage from Safari. Test pairing inside the installed app with the synthetic camera in `scripts/verify-remote.py`.
 
