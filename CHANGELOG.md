@@ -4,6 +4,16 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-13
+
+### Added
+
+- Choose a model, attach files, and review approval requests from [Remote Control](https://remote.wavefunction.si). Approving an action or raising a chat’s access level requires a passkey check. ([#112](https://github.com/stoyan-stoyanov/wavefunction/pull/112))
+
+### Changed
+
+- Remote messages now use the same tools and access mode as the chat on your computer, including Computer Use when available. **Full access** lets a paired device run commands outside the sandbox without the usual Code mode prompts. You can read archived chats and helper chats in Remote and continue the conversation in the main chat. ([#112](https://github.com/stoyan-stoyanov/wavefunction/pull/112))
+
 ## 0.9.0 - 2026-12-12
 
 ### Added

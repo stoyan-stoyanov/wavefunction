@@ -3,6 +3,8 @@ import {
   ArrowDown,
   ArrowLeft,
   X,
+  Paperclip,
+  ShieldOff,
   Code,
   FileDiff,
   ListChecks,
@@ -42,8 +44,34 @@ type Transcript = {
   activity?: Parameters<typeof runActivity>[0];
   mode: string;
   model?: string;
+  models?: { id: string; label: string; provider: string; selected: boolean }[];
+  approvals?: ApprovalCard[];
 };
-type Command = { op: "send" | "steer" | "stop" | "answer"; text?: string; answers?: Record<string, string> };
+type ApprovalCard = {
+  target: string;
+  title?: string;
+  sequence: number;
+  requests: {
+    kind?: string;
+    description?: string;
+    command?: string;
+    reason?: string;
+    cwd?: string;
+    danger?: string;
+    outside_sandbox?: boolean;
+  }[];
+};
+type Command = {
+  op: "send" | "steer" | "stop" | "answer" | "approve" | "decline" | "configure";
+  target?: string;
+  sequence?: number;
+  mode?: string;
+  choice?: string;
+  attachments?: File[];
+  progress?: (fraction: number) => void;
+  text?: string;
+  answers?: Record<string, string>;
+};
 type Act = (command: Command) => Promise<boolean>;
 
 // Keep desktop Markdown formatting without fetching images or opening local files.
@@ -151,6 +179,145 @@ function Questions({
   );
 }
 
+function TaskDetails({
+  data,
+  allowed,
+  busy,
+  act,
+}: Pick<ComposerProps, "data" | "busy" | "act"> & { allowed: boolean }) {
+  return (
+    <>
+      <Activity data={data} />
+      {data.findings.map((finding, i) => (
+        <details className="approval-card" key={i}>
+          <summary>
+            Open Bot Police · {finding.severity} · {finding.title}
+          </summary>
+          <p>{finding.summary}</p>
+        </details>
+      ))}
+      {allowed &&
+        data.approvals?.map((card) => (
+          <Approval key={card.target + ":" + card.sequence} card={card} act={act} busy={busy} />
+        ))}
+      <Questions key={data.run + ":" + data.sequence} data={data} act={act} allowed={allowed} busy={busy} />
+    </>
+  );
+}
+
+function Approval({ card, act, busy }: { card: ApprovalCard; act: Act; busy: boolean }) {
+  const { target, sequence } = card;
+  const irreversible = card.requests.some((item) => item.kind === "irreversible");
+  return (
+    <section className="approval-card space-y-3" aria-label="Approval required">
+      <h3 className={irreversible ? "font-medium text-destructive" : "font-medium"}>
+        {irreversible ? "This can’t be undone" : "Approval required"}
+      </h3>
+      {card.title && <p className="text-muted-foreground">Helper · {card.title}</p>}
+      {card.requests.map((item, i) => (
+        <div key={i} className="space-y-1 break-words">
+          {item.command !== undefined ? (
+            <>
+              {item.danger && <p>{item.danger}</p>}
+              {(item.kind === "outside_sandbox" || item.outside_sandbox) && (
+                <p>Runs outside the sandbox on your computer.</p>
+              )}
+              {item.reason && <p className="text-muted-foreground">{item.reason}</p>}
+              <pre className="whitespace-pre-wrap break-all">{item.command}</pre>
+              <p className="text-xs text-muted-foreground">In {item.cwd}</p>
+            </>
+          ) : (
+            <p>{item.description}</p>
+          )}
+        </div>
+      ))}
+      <div className="approval-actions">
+        <button
+          className="primary"
+          disabled={busy}
+          onClick={() => void act({ op: "approve", target, sequence })}
+        >
+          Approve
+        </button>
+        <button disabled={busy} onClick={() => void act({ op: "decline", target, sequence })}>
+          Decline
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function Pickers({ data, busy, act }: Pick<ComposerProps, "data" | "busy" | "act">) {
+  const disabled = busy || !!data.run;
+  const Mode = data.mode === "plan" ? ListChecks : data.mode === "full" ? ShieldOff : Code;
+  const models = data.models ?? [];
+  return (
+    <>
+      <select
+        className="model-selector truncate"
+        aria-label="Model"
+        disabled={disabled || models.length < 2}
+        value={models.find((m) => m.selected)?.id ?? ""}
+        onChange={(e) => void act({ op: "configure", choice: e.target.value })}
+      >
+        {!models.length && <option value="">{data.model}</option>}
+        {models.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.label}
+            {models.some((n) => n.id !== m.id && n.label === m.label) ? " · " + m.provider : ""}
+          </option>
+        ))}
+      </select>
+      <label className="composer-chip">
+        <Mode size={14} />
+        <select
+          aria-label="Access mode"
+          disabled={disabled || !models.length}
+          value={data.mode}
+          onChange={(e) => void act({ op: "configure", mode: e.target.value })}
+        >
+          <option value="auto">Code</option>
+          <option value="plan">Plan</option>
+          <option value="full">Full access</option>
+        </select>
+      </label>
+    </>
+  );
+}
+
+async function upload(
+  request: Request,
+  target: Record<string, unknown>,
+  files: File[],
+  batch: string,
+  progress: Command["progress"],
+) {
+  const step = 18 * 1024;
+  let sent = 0;
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  progress?.(0);
+  for (const [index, file] of files.entries()) {
+    for (let offset = 0; offset < Math.max(1, file.size); offset += step) {
+      const bytes = new Uint8Array(await file.slice(offset, offset + step).arrayBuffer());
+      const chunk = btoa(String.fromCharCode(...bytes));
+      const ack = await request<{ accepted: boolean }>({
+        ...target,
+        op: "upload",
+        batch,
+        index,
+        offset,
+        name: file.name,
+        size: file.size,
+        chunk,
+      });
+      if (!ack?.accepted) return false;
+      sent += bytes.length;
+      progress?.(sent / Math.max(1, total));
+    }
+  }
+  return true;
+}
+
 type ComposerProps = {
   request: Request;
   data: Transcript;
@@ -160,17 +327,8 @@ type ComposerProps = {
   thread: string;
 };
 
-function Composer({ data, act, busy, drafts, thread, request }: ComposerProps) {
-  const [draft, setDraft] = useState(drafts.get(thread) ?? "");
-  const [open, setOpen] = useState(false);
+function useComposerInput(open: boolean) {
   const input = useRef<HTMLTextAreaElement>(null);
-  const available = !data.run || (data.remote && data.status === "running");
-  const action = data.run ? "Steer" : "Send";
-  function edit(value: string) {
-    setDraft(value);
-    if (value) drafts.set(thread, value);
-    else drafts.delete(thread);
-  }
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;
@@ -186,9 +344,118 @@ function Composer({ data, act, busy, drafts, thread, request }: ComposerProps) {
       window.removeEventListener("resize", resize);
     };
   }, [open]);
+  return input;
+}
+
+function useAttachments(busy: boolean) {
+  const picker = useRef<HTMLInputElement>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [fileError, setFileError] = useState("");
+  const [progress, setProgress] = useState<number>();
+
+  const list = (
+    <>
+      {progress !== undefined && (
+        <progress className="mx-3" aria-label="Uploading attachments" value={progress} />
+      )}
+      {fileError && (
+        <p className="draft-hint" role="alert">
+          {fileError}
+        </p>
+      )}
+      {!!files.length && (
+        <div className="flex flex-wrap gap-1 pl-3 pr-10 pt-2">
+          {files.map((file, i) => (
+            <button
+              key={i}
+              className="flex min-w-0 items-center gap-1 text-xs"
+              disabled={busy}
+              aria-label={"Remove " + file.name}
+              onClick={() => {
+                setFiles(files.filter((_, j) => i !== j));
+                setFileError("");
+              }}
+            >
+              <span className="truncate">{file.name}</span>
+              <X size={14} />
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+  const button = (
+    <>
+      <input
+        accept=".pdf,.md,.markdown,.txt,.csv,.tsv,.json,.yaml,.yml,.xml,.html,.htm,.log,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.webp,.gif"
+        ref={picker}
+        type="file"
+        hidden
+        multiple
+        onChange={(event) => {
+          const next = [...files, ...Array.from(event.target.files ?? [])];
+          event.target.value = "";
+          if (next.length > 8 || next.reduce((n, file) => n + file.size, 0) > 20 * 1024 * 1024) {
+            setFileError("Attach up to 8 files, 20 MB total.");
+            return;
+          }
+          setFileError("");
+          setFiles(next);
+        }}
+      />
+      <button
+        aria-label="Attach files"
+        className="icon-button"
+        disabled={busy}
+        onClick={() => picker.current?.click()}
+      >
+        <Paperclip size={18} />
+      </button>
+    </>
+  );
+  return {
+    files,
+    list,
+    button,
+    setProgress,
+    unreadable: () => setFileError("Couldn’t send attachments. Check the chat before trying again."),
+    clear: () => {
+      setFiles([]);
+      setFileError("");
+    },
+  };
+}
+
+function Composer({ data, act, busy, drafts, thread, request }: ComposerProps) {
+  const [draft, setDraft] = useState(drafts.get(thread) ?? "");
+  const [open, setOpen] = useState(false);
+  const attachments = useAttachments(busy);
+  const input = useComposerInput(open);
+  const available = !data.run || (data.remote && data.status === "running");
+  const action = data.run ? "Steer" : "Send";
+  function edit(value: string) {
+    setDraft(value);
+    if (value) drafts.set(thread, value);
+    else drafts.delete(thread);
+  }
   async function submit() {
     if (!draft.trim() || busy || !available) return;
-    if ((await act({ op: data.run ? "steer" : "send", text: draft })) && drafts.get(thread) === draft) {
+    let accepted = false;
+    try {
+      accepted = await act({
+        op: data.run ? "steer" : "send",
+        text: draft,
+        attachments: attachments.files,
+        progress: attachments.setProgress,
+      });
+    } catch {
+      attachments.unreadable();
+      return;
+    } finally {
+      attachments.setProgress(undefined);
+    }
+    if (accepted) attachments.clear();
+    if (accepted && drafts.get(thread) === draft) {
       edit("");
       setOpen(false);
     }
@@ -217,6 +484,7 @@ function Composer({ data, act, busy, drafts, thread, request }: ComposerProps) {
       )}
       {open ? (
         <div className="coding-composer">
+          {attachments.list}
           <textarea
             rows={1}
             aria-label="Message"
@@ -256,23 +524,9 @@ function Composer({ data, act, busy, drafts, thread, request }: ComposerProps) {
             </p>
           )}
           <div className="composer-toolbar">
-            <span className="model-selector truncate">{data.model}</span>
-            <span className="composer-chip">
-              {data.chat_only ? (
-                "Chat"
-              ) : data.mode === "plan" ? (
-                <>
-                  <ListChecks size={14} />
-                  Plan
-                </>
-              ) : (
-                <>
-                  <Code size={14} />
-                  Code
-                </>
-              )}
-            </span>
+            <Pickers data={data} act={act} busy={busy} />
             <span className="flex-1" />
+            {!!data.models?.length && attachments.button}
             {stop}
             <SendButton
               action={action}
@@ -480,6 +734,10 @@ function useChatScroll(showingFiles: boolean) {
   };
 }
 
+function actionTarget(data: Transcript, thread: string) {
+  return { thread, scope: data.scope, run: data.run || data.latest, sequence: data.sequence ?? 0 };
+}
+
 export function Chat({ thread, control, media, request, back, revision, drafts }: ChatProps) {
   const [data, setData] = useState<Transcript>();
   const [files, setFiles] = useState<{ paths: string[]; total: number }>();
@@ -522,16 +780,18 @@ export function Chat({ thread, control, media, request, back, revision, drafts }
   async function act(command: Command) {
     if (!data || sending || loading || !allowed) return false;
     setSending(true);
-    const result = await request<{ accepted: boolean }>({
-      ...command,
-      thread: thread.id,
-      scope: data.scope,
-      run: data.run || data.latest,
-      sequence: data.sequence ?? 0,
-    });
-    setSending(false);
-    if (result?.accepted) followEnd();
-    return !!result?.accepted;
+    const { attachments, progress, ...body } = command;
+    const target = actionTarget(data, thread.id);
+    try {
+      const batch = attachments?.length ? crypto.randomUUID() : undefined;
+      if (batch && attachments && !(await upload(request, target, attachments, batch, progress)))
+        return false;
+      const result = await request<{ accepted: boolean }>({ ...target, ...body, batch });
+      if (result?.accepted && command.op !== "configure") followEnd();
+      return !!result?.accepted;
+    } finally {
+      setSending(false);
+    }
   }
   async function changes() {
     if (!data) return;
@@ -581,24 +841,7 @@ export function Chat({ thread, control, media, request, back, revision, drafts }
             </Fragment>
           ))}
           {data && !data.messages.length && !data.run && <p className="empty-chat">No messages yet</p>}
-          {data && <Activity data={data} />}
-          {data?.findings.map((finding, i) => (
-            <details className="approval-card" key={i}>
-              <summary>
-                Open Bot Police · {finding.severity} · {finding.title}
-              </summary>
-              <p>{finding.summary}</p>
-            </details>
-          ))}
-          {data && (
-            <Questions
-              key={data.run + ":" + data.sequence}
-              data={data}
-              act={act}
-              allowed={allowed}
-              busy={sending || loading}
-            />
-          )}
+          {data && <TaskDetails data={data} allowed={allowed} busy={sending || loading} act={act} />}
         </div>
       </div>
       <div className="remote-actions">
@@ -618,7 +861,13 @@ export function Chat({ thread, control, media, request, back, revision, drafts }
               busy={sending || loading}
             />
           ) : (
-            <p className="readonly">View only</p>
+            <p className="readonly">
+              {thread.archived
+                ? "Archived chat"
+                : thread.parent_thread_id
+                  ? "Continue in the parent chat"
+                  : "View only"}
+            </p>
           ))}
       </div>
     </article>

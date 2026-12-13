@@ -35,6 +35,7 @@ async def test_helper_lifecycle_keeps_access_limits_asks_for_more_and_passes_to_
     from support import create, git, host_pid, reached, repository
 
     from wavefunction.coding_access import full_access
+    from wavefunction.remote_actions import dispatch
 
     client, ws, services = coding
     folder = repository(tmp_path)
@@ -230,6 +231,15 @@ async def test_helper_lifecycle_keeps_access_limits_asks_for_more_and_passes_to_
                 assert (await services.runtime.wait(writer["run_id"]))["status"] == "waiting_approval"
                 card = mirrored()[-1]["payload"]["pause"]
                 assert card["payload"]["requests"][0]["folder"] == str(extra)
+                remote = await dispatch(
+                    services, {"all_chats": True, "control": True}, {"op": "chat", "thread": parent["id"]}
+                )
+                (mirrored_card,) = remote["approvals"]
+                assert (
+                    mirrored_card["target"] == writer["run_id"]
+                    and mirrored_card["sequence"] == card["sequence"]
+                )
+                assert mirrored_card["requests"] == card["payload"]["requests"]
                 # An approval card is the user's, so the sidebar marks it as needing them.
                 summary = services.repository.conversation_summary(
                     ws.agent_id, ws.thread(writer["agent_id"])["conversation_id"]

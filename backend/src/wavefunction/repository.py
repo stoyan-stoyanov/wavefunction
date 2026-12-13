@@ -518,7 +518,7 @@ class Repository:
         placeholders = ",".join("?" for _ in event_types)
         kinds = "('user', 'remote')" if remote else "('user')"
         preview = (
-            ""
+            ", CASE WHEN e.event_type = 'helper_waiting' THEN json_extract(e.payload_json, '$.pause.event_type') = 'run_waiting_for_approval' END AS helper_approval"
             if remote
             else (
                 ", substr(json_extract(e.payload_json, '$.text'), 1, 400) AS text, "

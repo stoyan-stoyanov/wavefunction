@@ -233,6 +233,56 @@ import Observation
         }
     }
 
+    struct Upload: Identifiable {
+        let id = UUID()
+        let name: String
+        let bytes: Data
+    }
+
+    func perform(_ command: [String: Any], files: [Upload] = [], progress: (Double) -> Void = { _ in }) async throws {
+        guard let owner = channel else { throw LinkError.offline }
+        var body = command
+        if !files.isEmpty {
+            let batch = UUID().uuidString
+            let total = files.reduce(0, { $0 + $1.bytes.count })
+            var sent = 0
+            guard files.count <= 8, total <= 20 * 1024 * 1024,
+                  let op = command["op"] as? String, op == "send" || op == "steer" else { throw LinkError.invalid }
+            body["batch"] = batch
+            var part = body
+            part["op"] = "upload"
+            part["text"] = nil
+            progress(0)
+            let step = 18 * 1024
+            for (index, file) in files.enumerated() {
+                part["index"] = index
+                part["name"] = file.name
+                part["size"] = file.bytes.count
+                for offset in stride(from: 0, to: max(1, file.bytes.count), by: step) {
+                    guard channel === owner else { throw LinkError.offline }
+                    part["offset"] = offset
+                    part["chunk"] = file.bytes[offset..<min(file.bytes.count, offset + step)].base64EncodedString()
+                    guard try await request(part).verifiedReply().accepted == true else { throw LinkError.invalid }
+                    sent += min(step, file.bytes.count - offset)
+                    progress(Double(sent) / Double(max(1, total)))
+                }
+            }
+        }
+        guard channel === owner else { throw LinkError.offline }
+        var reply = try await request(body).verifiedReply()
+        if reply.challenge != nil {
+            guard let op = body["op"] as? String, op == "approve" || op == "configure" else { throw LinkError.invalid }
+            do { body["credential"] = try await passkeys.credential(reply) }
+            catch {
+                let fallback = op == "approve" ? "Review the request on your Mac." : "Change access on your Mac."
+                throw LinkError.refused("Verification cancelled or unavailable. " + fallback)
+            }
+            guard channel === owner else { throw LinkError.offline }
+            reply = try await request(body).verifiedReply()
+        }
+        guard reply.accepted == true else { throw LinkError.invalid }
+    }
+
     func transcript(thread: String, revision: String = "") async throws -> Transcript? {
         var body: [String: Any] = ["op": "chat", "thread": thread, "revision": revision]
         if supportsMedia { body["rich"] = true }

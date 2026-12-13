@@ -49,7 +49,7 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           base="${PR_BASE:-$BASE}"
-          if [ -n "$base" ] && sh remote/ignore-build.sh "$base" && git diff --quiet "$base" HEAD -- relay/ render.yaml .github/workflows/checks.yml; then
+          if [ -n "$base" ] && sh remote/ignore-build.sh "$base" && git diff --quiet "$base" HEAD -- relay/ render.yaml ios/Wavefunction.xcconfig .github/workflows/checks.yml; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -77,6 +77,12 @@ jobs:
           sh remote/build.sh
           test -s remote/dist/channel.wasm
           grep -Fq "$WAVEFUNCTION_REMOTE_RELAY" remote/dist/index.html
+      - name: The web build supports the signed iOS app's passkeys
+        run: |
+          team=$(awk '/^DEVELOPMENT_TEAM = / {print $3}' ios/Wavefunction.xcconfig)
+          bundle=$(awk '/^PRODUCT_BUNDLE_IDENTIFIER = / {print $3}' ios/Wavefunction.xcconfig)
+          test -n "$team" && test -n "$bundle"
+          jq -e --arg app "$team.$bundle" '.webcredentials.apps | index($app) != null' remote/dist/.well-known/apple-app-site-association
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 10

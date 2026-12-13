@@ -263,10 +263,21 @@ function Projects({
   );
 }
 
+const approvalsKey = "wavefunction.remote.approvals";
+function approvalAlertsEnabled() {
+  try {
+    return Notification.permission === "granted" && localStorage.getItem(approvalsKey) === "on";
+  } catch {
+    return false;
+  }
+}
+
 export function Workspace({ rpc, once, exit, paused, revision }: Session) {
   const [selected, setSelected] = useState<{ thread: Thread } & Access>();
   const [error, setError] = useState("");
   const [settings, setSettings] = useState(false);
+  const [alerts, setAlerts] = useState(approvalAlertsEnabled);
+  const cursor = useRef("");
   // Sidebar and chat can refresh together. The encrypted channel accepts one
   // outstanding request at a time, so send them in order, once each.
   const pending = useRef(Promise.resolve());
@@ -288,6 +299,47 @@ export function Workspace({ rpc, once, exit, paused, revision }: Session) {
     },
     [rpc],
   );
+  useEffect(() => {
+    try {
+      localStorage.setItem(approvalsKey, alerts ? "on" : "off");
+    } catch {
+      /* Current session only. */
+    }
+    if (!alerts) {
+      cursor.current = "";
+      return;
+    }
+    if (paused) return;
+    let disposed = false;
+    let timer: number;
+    async function check() {
+      const page = await request<{ cursor: string; items: { kind: string; thread: string }[] }>({
+        op: "notifications",
+        revision: cursor.current,
+      });
+      if (disposed) return;
+      if (page) {
+        cursor.current = page.cursor;
+        if (page.items.some((item) => item.kind === "approval")) {
+          const options = { body: "A task needs your approval.", tag: "wavefunction-approval" };
+          try {
+            const registration = await navigator.serviceWorker?.getRegistration();
+            if (disposed) return;
+            if (registration) await registration.showNotification("Wavefunction", options);
+            else new Notification("Wavefunction", options);
+          } catch {
+            /* The permission may have been revoked. */
+          }
+        }
+      }
+      if (!disposed) timer = window.setTimeout(check, 5000);
+    }
+    void check();
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
+  }, [alerts, paused, request]);
   return (
     <>
       <div className="remote-screen" inert={paused}>
@@ -332,7 +384,15 @@ export function Workspace({ rpc, once, exit, paused, revision }: Session) {
             </div>
           )}
         </div>
-        {settings && <RemoteSettings back={() => setSettings(false)} once={once} exit={exit} />}
+        {settings && (
+          <RemoteSettings
+            alerts={alerts}
+            setAlerts={setAlerts}
+            back={() => setSettings(false)}
+            once={once}
+            exit={exit}
+          />
+        )}
       </div>
       {paused && (
         <div className="reconnect">

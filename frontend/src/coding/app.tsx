@@ -647,6 +647,12 @@ function HelperRequest({ request, chatId }: { request: HelperPause; chatId: stri
     </div>
   );
 }
+function messageOrigin(run: CodingRun) {
+  return run.kind === "remote" || run.input.coding_context?.source === "remote"
+    ? "Remote Control"
+    : undefined;
+}
+
 const RunMessage = memo(function RunMessage({
   run,
   threadId,
@@ -716,7 +722,7 @@ const RunMessage = memo(function RunMessage({
       ) : (
         <UserMessage
           threadId={threadId}
-          label={run.kind === "remote" ? "Remote Control" : undefined}
+          label={messageOrigin(run)}
           text={run.input.display_text ?? run.input.text}
           context={run.input.coding_context}
           files={files.get(run.id)}

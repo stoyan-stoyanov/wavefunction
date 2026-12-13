@@ -82,6 +82,23 @@ struct Transcript: Decodable {
         let files: [File]?
         let screen: File?
     }
+    struct Model: Decodable, Identifiable {
+        let id, label, provider: String
+        let selected: Bool
+    }
+    struct Approval: Decodable {
+        let kind, description, command, cwd, reason, danger: String?
+        let outside_sandbox: Bool?
+    }
+    let models: [Model]?
+    struct Card: Decodable, Identifiable {
+        let target: String
+        let title: String?
+        let sequence: Int
+        let requests: [Approval]
+        var id: String { target + ":" + String(sequence) }
+    }
+    let approvals: [Card]?
     struct Finding: Decodable { let title, severity, summary: String }
     struct Group: Decodable, Identifiable {
         struct Question: Decodable, Identifiable {
@@ -126,7 +143,7 @@ struct Transcript: Decodable {
 
     var sendRestriction: String? {
         if !control { return "Enable control for this device in Remote Control on your Mac." }
-        if view_only { return "Update Wavefunction on your Mac to message this chat." }
+        if view_only { return "Restore this chat or continue in its parent chat." }
         if canWrite { return nil }
         if !questions.isEmpty { return "Answer the pending question before sending." }
         return "You can send this draft when the current task finishes."
@@ -182,7 +199,7 @@ struct Transcript: Decodable {
     }
 
     enum Action {
-        case message(String), stop, answer([String: String])
+        case message(String), stop, answer([String: String]), decide(Card, Bool), model(String), mode(String)
     }
 
     func command(for thread: String, _ action: Action) -> [String: Any]? {
@@ -195,6 +212,19 @@ struct Transcript: Decodable {
                   text.unicodeScalars.count <= 12000 else { return nil }
             result["op"] = run == nil ? "send" : "steer"
             result["text"] = text
+        case .decide(let card, let allow):
+            guard remote, run != nil, approvals?.contains(where: { $0.id == card.id }) == true else { return nil }
+            result["target"] = card.target
+            result["sequence"] = card.sequence
+            result["op"] = allow ? "approve" : "decline"
+        case .mode(let mode):
+            guard run == nil, ["auto", "plan", "full"].contains(mode) else { return nil }
+            result["op"] = "configure"
+            result["mode"] = mode
+        case .model(let choice):
+            guard run == nil, models?.contains(where: { $0.id == choice }) == true else { return nil }
+            result["op"] = "configure"
+            result["choice"] = choice
         case .stop:
             guard canStop else { return nil }
             result["op"] = "stop"

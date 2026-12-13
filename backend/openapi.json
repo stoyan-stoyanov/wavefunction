@@ -9308,6 +9308,10 @@
       },
       "CodingContext": {
         "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
           "files": {
             "items": {
               "$ref": "#/components/schemas/CapturedFile"

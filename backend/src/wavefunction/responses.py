@@ -453,6 +453,7 @@ class CapturedFile(TypedDict):
 
 
 class CodingContext(TypedDict):
+    source: NotRequired[str]
     files: list[CapturedFile]
     skills: list[str]
     command: str | None

@@ -1,6 +1,6 @@
 # Wavefunction Remote for iPhone and iPad
 
-A native SwiftUI client for the Remote Control feature in desktop Wavefunction 0.8.1.
+A native SwiftUI client for the Remote Control feature in Wavefunction.
 It connects to the production relay using the same pairing code as the web app.
 The app targets iOS and iPadOS 26 or later and builds for arm64.
 
@@ -28,7 +28,11 @@ The app targets iOS and iPadOS 26 or later and builds for arm64.
    the camera. Treat the QR code as a temporary secret.
 4. Choose **Connect once**. Confirm on the computer only if both six-digit codes match.
    Open a chat and use the pencil button to send a message. **Settings → Disconnect**
-   ends the session. The desktop controls what each chat allows.
+   ends the session. Use the model and mode menus when the chat is idle. Tap
+   the paperclip to attach files or photos. Review commands and folder requests
+   inline, then tap **Approve** or **Decline**. Raising access and granting a
+   request use device verification. A one-time session can ask you to create
+   a passkey on its first approval without saving the pairing.
 
 The app retains one-time credentials and drafts in memory. A suspended app can
 reconnect within the desktop's session limits. Quitting the app ends local access.
@@ -48,8 +52,7 @@ Screen frames are preview-only. Private takeover and desktop controls stay on th
 Tap a file or image to preview or share it. Tap its download arrow to save the
 original in Files. Sent attachments, generated images and linked files travel over
 the paired connection. Local files must be in the same granted chat folder used
-by the task. Full Access chats can show images from that folder while remote
-messages remain in Chat mode. For web images the Mac contacts the public image
+by the task. For web images the Mac contacts the public image
 host. If a file has changed on the Mac, refresh the chat and try again.
 
 ## Task notifications
@@ -69,7 +72,7 @@ The app stores its paired connection details in the local Keychain after confirm
 
 To enable it for a signed device build, configure the App ID `si.wavefunction.remote`
 for Associated Domains and verify the signing team in [Wavefunction.xcconfig](Wavefunction.xcconfig).
-Serve [apple-app-site-association](apple-app-site-association) as JSON at
+The remote web build includes [apple-app-site-association](apple-app-site-association). Verify it is served as JSON at
 `https://remote.wavefunction.si/.well-known/apple-app-site-association` over HTTPS
 without redirects. The app identifier in that file must match the signed app.
 Building locally does not publish this file. Until the association is live, test with
@@ -86,7 +89,8 @@ With the repo's backend dependencies installed and Go on PATH, run from the repo
 
 The optional integration test starts a disposable local desktop fixture. It uses
 the production relay to pair, resume after a socket timeout, send a message,
-answer a question, check notification events, inspect a diff, retrieve media and
+upload an attachment, change modes, decline a challenged approval, answer a question,
+check notification events, inspect a diff, retrieve media and
 compare a multi-part download byte for byte. It uses synthetic data and
 makes no model calls. Run from the repo root on an Apple silicon Mac with Bash
 

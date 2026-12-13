@@ -59,6 +59,7 @@ import UserNotifications
                     guard !Task.isCancelled, owner == session, enabled else { return }
                     let content = UNMutableNotificationContent()
                     switch item.kind {
+                    case "approval" where input: content.body = "A task needs your approval."
                     case "input" where input: content.body = "A task needs your input."
                     case "run_completed" where finished: content.body = "A task finished."
                     case "run_failed" where finished: content.body = "A task failed."
@@ -106,7 +107,7 @@ struct NotificationSettings: View {
                 }
             } else if alerts.enabled {
                 Toggle("Task finished or failed", isOn: $alerts.finished)
-                Toggle("Needs your input", isOn: $alerts.input)
+                Toggle("Questions and approvals", isOn: $alerts.input)
                 Toggle("Sound", isOn: $alerts.sound)
             }
         } header: { Text("Notifications") } footer: {

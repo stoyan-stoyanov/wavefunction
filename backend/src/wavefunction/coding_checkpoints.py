@@ -121,7 +121,10 @@ class Checkpoints:
             if not folder:
                 raise ValueError("Choose a Git repository to record code history.")
             async with self.ws.reviews.locks.setdefault(str(folder), asyncio.Lock()):
-                if run["kind"] == "remote":
+                if (
+                    run["kind"] == "remote"
+                    or run["input"].get("coding_context", {}).get("source") == "remote"
+                ):
                     from .remote_files import remote_git
 
                     if run["spec"]["working_directory"] != folder:

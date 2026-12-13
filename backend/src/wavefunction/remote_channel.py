@@ -147,9 +147,6 @@ class Channel:
     async def unlock(self, origin: str, device: dict, *, pairing: bool) -> bool:
         """Only a fresh QR invitation can request one session without a saved credential."""
         challenge = secrets.token_bytes(32)
-        host = urlsplit(origin).hostname
-        if not host:
-            raise ValueError("Invalid remote origin")
         credential_id = device.get("credential")
         if pairing == bool(credential_id):
             raise ValueError("Invalid pairing state")
@@ -159,29 +156,36 @@ class Channel:
         response = await self.read()
         if pairing and response == {"once": True}:
             return False
-        credential = response["credential"]
-        if pairing:
-            registration = verify_registration_response(
-                credential=credential,
-                expected_origin=origin,
-                expected_rp_id=host,
-                expected_challenge=challenge,
-                require_user_verification=True,
-            )
-            device["credential"] = encode(registration.credential_id)
-            device["public"] = encode(registration.credential_public_key)
-            device["counter"] = registration.sign_count
-        else:
-            assertion = verify_authentication_response(
-                credential=credential,
-                expected_origin=origin,
-                expected_rp_id=host,
-                expected_challenge=challenge,
-                credential_public_key=decode(device["public"]),
-                credential_current_sign_count=device["counter"],
-                require_user_verification=True,
-            )
-            if encode(assertion.credential_id) != credential_id:
-                raise ValueError("Credential has changed")
-            device["counter"] = assertion.new_sign_count
+        verify_passkey(origin, device, challenge, response["credential"])
         return True
+
+
+def verify_passkey(origin: str, device: dict, challenge: bytes, credential: dict) -> None:
+    host = urlsplit(origin).hostname
+    if not host:
+        raise ValueError("Invalid remote origin")
+    credential_id = device.get("credential")
+    if not credential_id:
+        registration = verify_registration_response(
+            credential=credential,
+            expected_origin=origin,
+            expected_rp_id=host,
+            expected_challenge=challenge,
+            require_user_verification=True,
+        )
+        device["credential"] = encode(registration.credential_id)
+        device["public"] = encode(registration.credential_public_key)
+        device["counter"] = registration.sign_count
+    else:
+        assertion = verify_authentication_response(
+            credential=credential,
+            expected_origin=origin,
+            expected_rp_id=host,
+            expected_challenge=challenge,
+            credential_public_key=decode(device["public"]),
+            credential_current_sign_count=device["counter"],
+            require_user_verification=True,
+        )
+        if encode(assertion.credential_id) != credential_id:
+            raise ValueError("Credential has changed")
+        device["counter"] = assertion.new_sign_count

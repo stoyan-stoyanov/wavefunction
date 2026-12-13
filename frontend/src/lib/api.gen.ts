@@ -2522,6 +2522,8 @@ export interface components {
         };
         /** CodingContext */
         CodingContext: {
+            /** Source */
+            source?: string;
             /** Files */
             files: components["schemas"]["CapturedFile"][];
             /** Skills */

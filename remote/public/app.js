@@ -161,7 +161,16 @@ async function rpc(message) {
       clearTimeout(deadline);
       settled = null;
       lastExchange = Date.now();
-      const mutation = ["send", "steer", "stop", "answer"].includes(message.op);
+      const mutation = [
+        "send",
+        "steer",
+        "stop",
+        "answer",
+        "configure",
+        "approve",
+        "decline",
+        "upload",
+      ].includes(message.op);
       resolve(
         result ??
           (mutation
@@ -193,7 +202,7 @@ function checkConnection() {
   }
 }
 
-async function passkey(data) {
+async function credentialFor(data) {
   const common = {
     challenge: Uint8Array.fromBase64(data.challenge, { alphabet: "base64url" }),
     timeout: 60000,
@@ -234,7 +243,28 @@ async function passkey(data) {
           attestation: "none",
         },
       });
-  if (active) send(JSON.stringify({ credential: pass.toJSON() }));
+  return pass.toJSON();
+}
+async function passkey(data) {
+  const credential = await credentialFor(data);
+  if (active) send(JSON.stringify({ credential }));
+}
+
+async function verifiedRequest(message) {
+  const connection = socket;
+  const result = await rpc(message);
+  if (!result?.challenge || !["approve", "configure"].includes(message.op))
+    return result;
+  try {
+    const credential = await credentialFor(result);
+    if (connection !== socket || phase !== "chat")
+      return { error: "Connection changed. Review the action again." };
+    return rpc({ ...message, credential });
+  } catch {
+    return {
+      error: "Verification cancelled or unavailable. No change was made.",
+    };
+  }
 }
 function forgetButton() {
   return button("Forget this desktop", async () => {
@@ -320,7 +350,7 @@ function openChats() {
   // Projects and Changes do not poll. Stay within the desktop read timeout
   // (12 s for a guest, 120 s for a saved device) without extending idle time.
   heartbeat = setInterval(checkConnection, guestUntil ? 4000 : 30000);
-  ui = workspace(main, rpc, once, exit);
+  ui = workspace(main, verifiedRequest, once, exit);
 }
 
 async function receive(data, ws) {
@@ -360,7 +390,10 @@ async function receive(data, ws) {
     Boolean(data.credential) !== Boolean(pair)
   ) {
     if ((data.protocol ?? 1) !== 1) {
-      return finish("Update required", "Update Wavefunction on your computer and reload this page.");
+      return finish(
+        "Update required",
+        "Update Wavefunction on your computer and reload this page.",
+      );
     }
     chooseAccess(data);
   } else if (phase === "compare" && data.compare) {

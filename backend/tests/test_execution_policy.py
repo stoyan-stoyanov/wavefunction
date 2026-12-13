@@ -7,10 +7,10 @@ from dataclasses import replace
 
 import pytest
 from conftest import ScriptedModel, agent_spec, script_gateway, tool_call_message
-from langchain.agents.middleware import ModelRequest
+from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
-from langgraph.prebuilt.tool_node import ToolCallRequest
+from langgraph.prebuilt.tool_node import ToolCallRequest, ToolRuntime
 
 from wavefunction.execution_policy import (
     RequestBudgetMiddleware,
@@ -50,14 +50,15 @@ def request_for(messages, tools=None, prompt="Instructions"):
 async def test_context_overflow_retries_once_with_smaller_valid_request(tmp_path):
     policy = RequestBudgetMiddleware(ResultStore(tmp_path))
     requests = []
+    response = ModelResponse(result=[AIMessage(content="done")])
 
     async def handler(request):
         requests.append(request)
         if len(requests) == 1:
             raise ValueError("context_length_exceeded")
-        return "done"
+        return response
 
-    assert await policy.awrap_model_call(request_for([HumanMessage(content="hello")]), handler) == "done"
+    assert await policy.awrap_model_call(request_for([HumanMessage(content="hello")]), handler) == response
     assert len(requests) == 2
 
 
@@ -72,7 +73,12 @@ async def test_an_accepted_write_with_a_lost_result_is_reported_as_uncertain(rea
 
     action.metadata = {"readOnlyHint": read_only}
     request = ToolCallRequest(
-        tool_call={"id": "same", "name": action.name, "args": {}}, tool=action, state={}, runtime=None
+        tool_call={"id": "same", "name": action.name, "args": {}},
+        tool=action,
+        state={},
+        runtime=ToolRuntime(
+            state={}, context=None, config={}, stream_writer=lambda _: None, tool_call_id="same", store=None
+        ),
     )
 
     # A permission failure after an accepted action is still ambiguous. Only an
@@ -140,6 +146,9 @@ async def test_default_send_steers_once_with_captured_context_and_explicit_queue
 ):
     from support import create, repository
 
+    from wavefunction.remote_actions import dispatch
+    from wavefunction.remote_control import ControlSession
+
     client, ws, services = coding
     folder = repository(tmp_path)
     thread = await create(client, folder=str(folder))
@@ -188,6 +197,21 @@ async def test_default_send_steers_once_with_captured_context_and_explicit_queue
         )
         assert queued.status_code == 202, queued.text
         assert queued.json()["id"] != run["id"] and queued.json()["status"] == "queued"
+        # An attachment sent while steering from the phone reaches the already queued turn too.
+        session = ControlSession("https://remote.example.com")
+        phone = {"all_chats": True, "control": True}
+        view = await dispatch(services, phone, {"op": "chat", "thread": thread["id"]})
+        route = {"thread": thread["id"], "run": run["id"], "scope": view["scope"], "batch": "phone"}
+        await dispatch(
+            services,
+            phone,
+            {**route, "op": "upload", "name": "note.txt", "size": 3, "chunk": "YWJj"},
+            session=session,
+        )
+        await dispatch(services, phone, {**route, "op": "steer", "text": "Use my note"}, session=session)
+        pending = services.repository.get_run(queued.json()["id"])["input"]
+        assert [file["name"] for file in pending["reference_files"]] == ["note.txt"]
+        assert not pending["initial_reference_files"]
         assert services.repository.get_run(run["id"])["spec"] == captured
         assert services.repository.get_run(run["id"])["status"] == "running"
     finally:
@@ -205,7 +229,8 @@ async def test_default_send_steers_once_with_captured_context_and_explicit_queue
     events = services.repository.list_run_events(run["id"])
     requested = [event for event in events if event["event_type"] == "steering_requested"]
     applied = [event for event in events if event["event_type"] == "steering_applied"]
-    assert len(requested) == len(applied) == 1
+    assert [event["payload"]["event_id"] for event in applied] == [event["id"] for event in requested]
+    assert len(requested) == 2
     # A message sent while the task ran is found by search like any other.
     found = (await client.get("/api/coding/search", params={"query": "other file instead"})).json()
     assert thread["id"] in {match["id"] for match in found}
