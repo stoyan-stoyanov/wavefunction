@@ -2,9 +2,42 @@
 import QuickLook
 import SwiftUI
 
+// The conversation owns this cache. The desktop versions local file IDs
+// when their contents change. A manual refresh also drops web originals.
+@MainActor final class ChatImages {
+    private struct Entry {
+        let file: Transcript.File
+        let download: Download
+        let bytes: Int
+    }
+    private var entries: [Entry] = []
+
+    fileprivate func original(_ file: Transcript.File) -> Download? {
+        guard let index = entries.firstIndex(where: { $0.file == file }) else { return nil }
+        let entry = entries.remove(at: index)
+        entries.append(entry)
+        return entry.download
+    }
+
+    fileprivate func keep(_ download: Download, for file: Transcript.File, bytes: Int) {
+        let budget = 48 * 1024 * 1024
+        guard file.picture, bytes > 0, bytes <= budget else { return }
+        entries.removeAll { $0.file.id == file.id }
+        while entries.count >= 6 || entries.reduce(bytes, { $0 + $1.bytes }) > budget {
+            entries.removeFirst()
+        }
+        entries.append(Entry(file: file, download: download, bytes: bytes))
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var chatImages: ChatImages?
+}
+
 struct FileCard: View {
     let source: ChatFiles
     let file: Transcript.File
+    @Environment(\.chatImages) private var images
     @State private var thumbnail: UIImage?
     @State private var visual: Visual?
     @State private var selected: Transcript.File?
@@ -47,7 +80,9 @@ struct FileCard: View {
             }
         }
         .background(.quaternary.opacity(0.65)).clipShape(.rect(cornerRadius: 16))
-        .sheet(item: $selected) { item in FileSheet(source: source, file: item) }
+        .sheet(item: $selected) { item in
+            FileSheet(source: source, file: item, thumbnail: thumbnail)
+        }
         .onScrollVisibilityChange(threshold: 0.01) { visible in
             if visible { requestedPreview = true }
         }
@@ -62,9 +97,15 @@ struct FileCard: View {
             loading = true
             defer { if !Task.isCancelled { loading = false } }
             do {
+                if ["heic", "heif"].contains(file.suffix) {
+                    // HEIC previews already require the original from the desktop.
+                    let result = try await Download.fetch(file, from: source, images: images) { _ in }
+                    thumbnail = UIImage(contentsOfFile: result.url.path)
+                    previewFailed = thumbnail == nil
+                    return
+                }
                 var bytes = Data()
-                let native = ["heic", "heif"].contains(file.suffix)
-                try await source.read(file, preview: file.picture && !native) { bytes.append($0) }
+                try await source.read(file, preview: file.picture) { bytes.append($0) }
                 if file.picture {
                     thumbnail = UIImage(data: bytes)
                     previewFailed = thumbnail == nil
@@ -93,17 +134,22 @@ private final class Download {
 
     deinit { try? FileManager.default.removeItem(at: directory) }
 
-    @MainActor static func fetch(_ file: Transcript.File, from source: ChatFiles,
+    @MainActor static func fetch(_ file: Transcript.File, from source: ChatFiles, images: ChatImages?,
                                  progress: (Int) -> Void) async throws -> Download {
+        if file.picture, let cached = images?.original(file) { return cached }
         let result = try Download(name: file.name)
         try Data().write(to: result.url, options: .completeFileProtection)
         let handle = try FileHandle(forWritingTo: result.url)
         defer { try? handle.close() }
+        var bytes = 0
         try await source.read(file) { part in
             try handle.write(contentsOf: part)
+            bytes += part.count
             progress(part.count)
         }
+        try Task.checkCancellation()
         try handle.synchronize()
+        images?.keep(result, for: file, bytes: bytes)
         return result
     }
 }
@@ -115,8 +161,17 @@ struct FileSheet: View {
     }
     private let artifact: Artifact
 
-    init(source: ChatFiles, file: Transcript.File) { artifact = .file(source, file) }
-    init(visual: Visual) { artifact = .inline(visual) }
+    private let thumbnail: UIImage?
+    @Environment(\.chatImages) private var images
+
+    init(source: ChatFiles, file: Transcript.File, thumbnail: UIImage? = nil) {
+        artifact = .file(source, file)
+        self.thumbnail = thumbnail
+    }
+    init(visual: Visual) {
+        artifact = .inline(visual)
+        thumbnail = nil
+    }
     @State private var transfer: Download?
     @State private var received = 0
     @State private var failure: String?
@@ -154,6 +209,8 @@ struct FileSheet: View {
                     ContentUnavailableView {
                         Label("Couldn’t open file", systemImage: "exclamationmark.triangle")
                     } description: { Text(failure) } actions: { Button("Try again") { retry += 1 } }
+                } else if let thumbnail {
+                    Image(uiImage: thumbnail).resizable().scaledToFit()
                 } else if case let .file(_, file) = artifact {
                     ProgressView(value: file.web == true ? nil : Double(received), total: Double(max(file.size, 1)))
                         .padding(30)
@@ -186,7 +243,7 @@ struct FileSheet: View {
                 visual = value
                 transfer = result
             case let .file(source, file):
-                let result = try await Download.fetch(file, from: source) { received += $0 }
+                let result = try await Download.fetch(file, from: source, images: images) { received += $0 }
                 if Visual.supports(file.suffix), file.size <= 5 * 1024 * 1024,
                    let text = try? String(contentsOf: result.url, encoding: .utf8) {
                     visual = Visual(language: file.suffix, text: text)

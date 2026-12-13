@@ -150,14 +150,19 @@ struct Root: View {
             title("Unlock Wavefunction")
             primary("Use passkey", "person.badge.key") { remote.authorize(once: false) }
             cancel
-        case .connecting, .passkey:
+        case .connecting, .passkey, .suspended:
             title(remote.phase == .passkey ? "Waiting for passkey" : "Connecting…")
             ProgressView()
             cancel
         case .failed(let detail):
             title("Disconnected")
             Text(detail).foregroundStyle(.secondary)
-            primary("Return to Remote", "arrow.uturn.left") { remote.end() }
+            if remote.saved != nil {
+                primary("Sign in with passkey", "person.badge.key", remote.unlock)
+                Button("Scan a new code") { remote.end(); scanner = true }.buttonStyle(.glass)
+            } else {
+                primary("Scan QR code", "qrcode.viewfinder") { remote.end(); scanner = true }
+            }
         case .connected: EmptyView()
         }
     }

@@ -4,4 +4,6 @@ Test pasted QR images inside Simulator. Vision can fail to create its inference 
 The relay shares one bandwidth allowance across transcript polls, thumbnails and downloads. Exercise a transfer larger than the initial 1 MiB burst in the hosted test.
 Workspace-wide tap and zero-distance drag gestures compete with list navigation. Test selection by tapping the title itself after swiping back.
 On iPhone Duo, check `toolbarVerticalEdge` before hiding a navigation bar. The side buttons share its visibility.
+Verify that a simulator app switch actually backgrounds the app. A Home press on Duo can leave it active.
+Expanding Computer Use changes the scroll insets. Only count movement through the transcript when deciding to show Jump to latest.
 Automatic signing registers the bundle ID. The first TestFlight upload also needs an app record in App Store Connect or Xcode Organizer.

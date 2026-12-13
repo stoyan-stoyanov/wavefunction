@@ -1,6 +1,6 @@
 import Foundation
 
-struct Project: Decodable, Identifiable {
+struct Project: Decodable, Identifiable, Equatable {
     let id: String
     let name: String
     var icon: String?
@@ -14,6 +14,7 @@ struct Chat: Decodable, Identifiable, Hashable {
     let title: String
     let project_id, project, parent_thread_id, status: String?
     let pinned, archived: Bool
+    var active: Bool { status == "running" || status == "queued" || status?.hasPrefix("waiting") == true }
 
     enum CodingKeys: CodingKey { case id, title, project_id, project, parent_thread_id, status, pinned, archived }
     init(from decoder: Decoder) throws {

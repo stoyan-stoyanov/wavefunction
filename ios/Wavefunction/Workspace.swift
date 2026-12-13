@@ -12,11 +12,19 @@ struct Workspace: View {
     @State private var searching = false
     @State private var query = ""
     @State private var archived: Set<String> = []
+    @State private var expandedHelpers: Set<String> = []
     @FocusState private var searchFocused: Bool
     #if os(iOS)
     @Environment(\.scenePhase) private var scene
     @Environment(\.horizontalSizeClass) private var width
     private var split: Bool { width == .regular }
+    private var sidebarVisible: Bool {
+        scene == .active && !remote.reconnecting && (split || selection == nil)
+    }
+    private var sidebarInterval: Int {
+        guard sidebarVisible else { return 0 }
+        return remote.projects.contains { $0.chats.contains(where: \.active) } ? 4 : 25
+    }
     #else
     private var split: Bool { true }
     #endif
@@ -61,8 +69,6 @@ struct Workspace: View {
                         withAnimation { searching.toggle(); query = "" }
                         searchFocused = searching
                     }
-                    Button("Refresh", systemImage: "arrow.clockwise") { Task { await remote.refreshProjects() } }
-                        .disabled(remote.refreshing)
                 }.sharedBackgroundVisibility(.hidden)
             }
             .overlay { if remote.refreshing && remote.projects.isEmpty { ProgressView("Loading projects…") } }
@@ -111,9 +117,29 @@ struct Workspace: View {
                   translation.width > abs(translation.height) * 1.8 else { return }
             selection = nil
         })
-        .onChange(of: selection) { remote.interacted() }
+        .onChange(of: selection) {
+            guard remote.phase == .connected else { return }
+            remote.interacted()
+            if case let .chat(id) = selection { remote.selectedChat = id }
+            else { remote.selectedChat = nil }
+        }
         .onChange(of: query) { remote.interacted() }
         #if os(iOS)
+        .task(id: sidebarVisible) {
+            // Returning from a chat should reveal helpers started while it was open.
+            if sidebarVisible && !remote.refreshing && !remote.projects.isEmpty {
+                await remote.refreshProjects()
+            }
+        }
+        .task(id: sidebarInterval) {
+            let seconds = sidebarInterval
+            guard seconds > 0 else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(seconds)) }
+                catch { return }
+                if !remote.refreshing { await remote.refreshProjects() }
+            }
+        }
         .task(id: "\(remote.generation)-\(scene == .active)-\(remote.alerts.enabled)-\(remote.alerts.supported)") {
             guard scene == .active else { return }
             await remote.alerts.checkPermission()
@@ -127,10 +153,13 @@ struct Workspace: View {
             if selected == nil { Task { await remote.refreshProjects() } }
         }
         #endif
-        .onChange(of: remote.projects.flatMap { $0.chats.map(\.id) }) { _, ids in
+        .onChange(of: remote.projects.flatMap { $0.chats.map(\.id) }, initial: true) { _, ids in
+            guard remote.phase == .connected else { return }
             if case let .chat(id) = selection, !ids.contains(id) {
                 self.selection = nil
                 remote.drafts[id] = nil
+            } else if selection == nil, let id = remote.selectedChat, ids.contains(id) {
+                selection = .chat(id)
             }
         }
     }
@@ -156,11 +185,12 @@ struct Workspace: View {
         }
         .accessibilityAddTraits(.isHeader).padding(.top, 7)
         .listRowSeparator(.hidden).listRowBackground(Color.clear)
-        rows(chats.filter { !$0.archived })
+        let tree = ordered(chats)
+        rows(tree.filter { !$0.archived })
         if chats.isEmpty {
             Text("No chats yet").font(.subheadline).foregroundStyle(.secondary).padding(.leading, 29)
         }
-        let old = chats.filter(\.archived)
+        let old = tree.filter(\.archived)
         if !old.isEmpty {
             Button {
                 withAnimation {
@@ -174,40 +204,80 @@ struct Workspace: View {
         }
     }
 
-    private func rows(_ chats: [Chat]) -> some View {
-        ForEach(ordered(chats)) { chat in
-            NavigationLink(value: Page.chat(chat.id)) {
-                HStack(spacing: 7) {
-                    if chat.parent_thread_id != nil {
-                        Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary)
-                    }
-                    Text(chat.title.isEmpty ? "New chat" : chat.title).lineLimit(1)
-                    Spacer(minLength: 0)
-                    if chat.status?.hasPrefix("waiting") == true {
-                        Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
-                            .accessibilityLabel("Needs your input")
-                    } else if ["running", "queued"].contains(chat.status ?? "") {
-                        ProgressView().controlSize(.small)
-                    } else if chat.pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary) }
+    private func rows(_ items: [ChatRow]) -> some View {
+        ForEach(items) { row in
+            let chat = row.chat
+            HStack(spacing: 0) {
+                NavigationLink(value: Page.chat(chat.id)) {
+                    chatLabel(chat)
                 }
-                .padding(.leading, 29)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-            }.listRowSeparator(.hidden).listRowBackground(Color.clear)
-                .listRowInsets(.vertical, 4)
+                if row.hasPastHelpers {
+                    let expanded = expandedHelpers.contains(chat.id)
+                    Button {
+                        remote.interacted()
+                        if !expandedHelpers.insert(chat.id).inserted { expandedHelpers.remove(chat.id) }
+                    } label: {
+                        Image(systemName: expanded ? "chevron.up" : "arrow.triangle.branch")
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless).foregroundStyle(.secondary)
+                    .accessibilityLabel("\(expanded ? "Hide" : "Show") past helpers for \(chat.title)")
+                }
+            }
+            .padding(.leading, 29 + CGFloat(min(row.depth, 4)) * 14)
+            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+            .listRowInsets(.vertical, 4)
         }
     }
 
-    private func ordered(_ items: [Chat]) -> [Chat] {
-        let ids = Set(items.map(\.id))
-        let groups = Dictionary(grouping: items) { chat in
-            chat.parent_thread_id.flatMap { ids.contains($0) ? $0 : nil } ?? ""
+    private func chatLabel(_ chat: Chat) -> some View {
+        HStack(spacing: 7) {
+            if chat.parent_thread_id != nil {
+                Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            Text(chat.title.isEmpty ? "New chat" : chat.title)
+                .font(chat.parent_thread_id == nil ? .body : .subheadline).lineLimit(1)
+            Spacer(minLength: 0)
+            if chat.status?.hasPrefix("waiting") == true {
+                Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                    .accessibilityLabel("Needs your input")
+            } else if ["running", "queued"].contains(chat.status ?? "") {
+                ProgressView().controlSize(.small)
+            } else if chat.pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary) }
         }
-        var result = [Chat]()
-        var pending = Array((groups[""] ?? []).reversed())
-        while let next = pending.popLast() {
-            result.append(next)
-            pending.append(contentsOf: (groups[next.id] ?? []).reversed())
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private struct ChatRow: Identifiable {
+        let chat: Chat
+        let depth: Int
+        let archived, hasPastHelpers: Bool
+        var id: String { chat.id }
+    }
+
+    private func ordered(_ items: [Chat]) -> [ChatRow] {
+        let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        let groups = Dictionary(grouping: items) { chat in
+            chat.parent_thread_id.flatMap { byID[$0] == nil ? nil : $0 } ?? ""
+        }
+        // A running or selected helper keeps its whole chain of parents visible.
+        var visible = Set<String>()
+        for chat in items where chat.active || chat.pinned || selection == .chat(chat.id) || !search.isEmpty {
+            var current: Chat? = chat
+            while let row = current, visible.insert(row.id).inserted {
+                current = row.parent_thread_id.flatMap { byID[$0] }
+            }
+        }
+        var result = [ChatRow]()
+        var pending = (groups[""] ?? []).reversed().map { ($0, 0, $0.archived) }
+        while let (next, depth, archived) = pending.popLast() {
+            let children = groups[next.id] ?? []
+            let past = !archived && children.contains { !visible.contains($0.id) }
+            result.append(ChatRow(chat: next, depth: depth, archived: archived, hasPastHelpers: past))
+            for child in children.reversed() where !past || visible.contains(child.id) || expandedHelpers.contains(next.id) {
+                pending.append((child, depth + 1, archived))
+            }
         }
         return result
     }

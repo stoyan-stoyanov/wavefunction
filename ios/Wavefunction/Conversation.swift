@@ -22,6 +22,7 @@ struct Conversation: View {
     @State private var uploadProgress: Double?
     @State private var chooseFiles = false
     #if os(iOS)
+    @State private var images = ChatImages()
     @State private var choosePhoto = false
     @State private var photo: PhotosPickerItem?
     #endif
@@ -31,8 +32,9 @@ struct Conversation: View {
     @State private var showJump = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showHeader = true
-    @State private var scrolling = false
-    @State private var dragging = false
+    @State private var scrollPhase: ScrollPhase = .idle
+    @State private var position = ScrollPosition()
+    @State private var pendingJump = false
     @State private var headerOrigin: Int?
     @State private var fetchID = UUID()
     @FocusState private var editing: Bool
@@ -65,6 +67,13 @@ struct Conversation: View {
         .background(Color.canvas)
         .navigationTitle(split ? chat.title : "")
         #if os(iOS)
+        .environment(\.chatImages, images)
+        .onChange(of: remote.generation) { images = ChatImages() }
+        .onChange(of: transcript?.run) { _, run in
+            if split && !remote.refreshing && (run != nil) != chat.active {
+                Task { await remote.refreshProjects() }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(split || verticalToolbar ? .visible : .hidden, for: .navigationBar)
         .overlay(alignment: .top) {
@@ -150,8 +159,12 @@ struct Conversation: View {
         }
         .labelStyle(.iconOnly).controlSize(.large)
         .padding(.horizontal, verticalToolbar ? 20 : 12).frame(height: verticalToolbar ? 44 : 60)
-        .background(.ultraThinMaterial, ignoresSafeAreaEdges: .top)
-        .overlay(alignment: .bottom) { Divider() }
+        .background {
+            // The closed Duo reserves a side inset for system indicators.
+            Rectangle().fill(.ultraThinMaterial)
+                .overlay(alignment: .bottom) { Divider() }
+                .ignoresSafeArea(.container, edges: [.top, .horizontal])
+        }
     }
 
     private struct HeaderButton: ButtonStyle {
@@ -183,7 +196,7 @@ struct Conversation: View {
     }
 
     private func timeline(_ data: Transcript) -> some View {
-        ScrollViewReader { reader in
+        ZStack {
             ScrollView {
                 // The desktop sends at most 16 messages. Measure the actual Markdown
                 // heights even on rotation instead of estimating offscreen rows.
@@ -221,29 +234,44 @@ struct Conversation: View {
                         Questions(data: data, busy: busy, touch: remote.interacted) { act(.answer($0), on: data) }
                             .id("\(data.run ?? "")-\(data.sequence ?? 0)")
                     }
-                    Color.clear.frame(height: 1).id("bottom")
                 }
                 .frame(maxWidth: 760, alignment: .leading)
                 .padding(.horizontal, 20).padding(.top, split ? 18 : verticalToolbar ? 62 : 78)
+                .padding(.bottom, 20)
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(following ? .bottom : nil, for: .sizeChanges)
+            .scrollPosition($position)
             .scrollDismissesKeyboard(.interactively)
-            .onScrollPhaseChange { _, phase in
-                if phase == .interacting { remote.interacted() }
-                scrolling = phase == .interacting || phase == .decelerating
-                dragging = phase == .interacting
+            .onScrollPhaseChange { _, phase, context in
+                scrollPhase = phase
+                if phase == .interacting {
+                    remote.interacted()
+                    pendingJump = false
+                }
+                // A release during momentum can override the first scroll command.
+                if phase == .idle && pendingJump {
+                    pendingJump = false
+                    if !ChatScroll(context.geometry).atEnd { position.scrollTo(edge: .bottom) }
+                }
                 if phase != .interacting { headerOrigin = nil }
             }
             .onScrollGeometryChange(for: ChatScroll.self, of: ChatScroll.init) { previous, current in
-                let moved = scrolling && previous.viewport == current.viewport && previous.position != current.position
+                let resized = previous.viewport != current.viewport || previous.end != current.end
+                let moved = !pendingJump && !resized && previous.position != current.position
+                    && (scrollPhase == .interacting || scrollPhase == .decelerating)
+                // Restoring the detail column can briefly lay out the chat at a
+                // different width. Keep the last reply visible through that resize.
+                if resized && following && scrollPhase == .idle && current.viewport.height > 0 && !current.atEnd {
+                    position.scrollTo(edge: .bottom)
+                }
                 if current.nearEnd || moved {
                     following = current.nearEnd
                 }
-                // Let someone read a few lines back without immediately covering them with a button.
-                if following || current.nearEnd { showJump = false }
-                else if current.farFromEnd { showJump = true }
+                // Layout changes (dock, keyboard, images) never summon the jump button.
+                if following || current.closeToEnd { showJump = false }
+                else if moved && current.position < previous.position && current.farFromEnd { showJump = true }
                 guard !split else { return }
                 if !current.hasRoomForHeader || current.position <= 1 {
                     showHeader = true
@@ -251,7 +279,7 @@ struct Conversation: View {
                 } else if current.atEnd {
                     showHeader = false
                     headerOrigin = nil
-                } else if moved && dragging {
+                } else if moved && scrollPhase == .interacting {
                     let origin = headerOrigin ?? previous.position
                     let distance = current.position - origin
                     if showHeader ? distance > 28 : distance < -24 {
@@ -264,24 +292,28 @@ struct Conversation: View {
                     headerOrigin = nil
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                dock(data)
-                    .overlay(alignment: .topTrailing) {
-                        if showJump {
-                            glassButton("Jump to latest", icon: "arrow.down", diameter: 44) {
-                                following = true
-                                showJump = false
-                                showHeader = false
-                                withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) {
-                                    reader.scrollTo("bottom", anchor: .bottom)
-                                }
-                            }
-                            .padding(.trailing, 26).offset(y: -54)
-                        }
-                    }
-                    .padding(.top, 8)
-            }
             .scrollEdgeEffectHidden(true, for: .bottom)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            dock(data)
+                .overlay(alignment: .topTrailing) {
+                    if showJump {
+                        glassButton("Jump to latest", icon: "arrow.down", diameter: 44, action: jumpToLatest)
+                            .padding(.trailing, 26).offset(y: -54)
+                    }
+                }
+                .padding(.top, 8)
+        }
+    }
+
+    private func jumpToLatest() {
+        remote.interacted()
+        following = true
+        showJump = false
+        showHeader = false
+        pendingJump = scrollPhase != .idle
+        withAnimation(reduceMotion || pendingJump ? nil : .smooth(duration: 0.24)) {
+            position.scrollTo(edge: .bottom)
         }
     }
 
@@ -397,13 +429,23 @@ struct Conversation: View {
     }
 
     private func refresh(force: Bool = false) async {
-        if force { remote.interacted() }
+        if force {
+            remote.interacted()
+            #if os(iOS)
+            images = ChatImages()
+            #endif
+        }
         let id = UUID()
         fetchID = id
         do {
             let result = try await remote.transcript(thread: chat.id, revision: force ? "" : transcript?.revision ?? "")
             guard !Task.isCancelled, fetchID == id else { return }
-            if let result { transcript = result }
+            if let result {
+                #if os(iOS)
+                if let transcript, transcript.scope != result.scope { images = ChatImages() }
+                #endif
+                transcript = result
+            }
             error = nil
         } catch is CancellationError {} catch {
             guard fetchID == id, !Task.isCancelled else { return }
@@ -515,9 +557,11 @@ private struct ApprovalCard: View {
 
 private struct ChatScroll: Equatable {
     let position: Int
+    let end: Int
     let viewport: CGSize
     let hasRoomForHeader: Bool
     let nearEnd: Bool
+    let closeToEnd: Bool
     let farFromEnd: Bool
     let atEnd: Bool
 
@@ -526,13 +570,14 @@ private struct ChatScroll: Equatable {
         // Ignore that movement when deciding which way the user is scrolling.
         let height = geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
         viewport = CGSize(width: geometry.containerSize.width, height: height)
-        let end = max(0, geometry.contentSize.height - height)
-        let offset = min(end, max(0, geometry.contentOffset.y + geometry.contentInsets.top))
-        position = Int(offset)
+        end = Int(max(0, geometry.contentSize.height - height))
+        position = min(end, Int(max(0, geometry.contentOffset.y + geometry.contentInsets.top)))
         hasRoomForHeader = end > 60
-        nearEnd = end - offset <= 128
-        farFromEnd = end - offset > min(360, max(200, height * 0.55))
-        atEnd = end - offset <= 4
+        let remaining = CGFloat(end - position)
+        nearEnd = remaining <= 128
+        closeToEnd = remaining <= max(320, geometry.containerSize.height * 0.6)
+        farFromEnd = remaining >= max(760, geometry.containerSize.height * 1.5)
+        atEnd = remaining <= 4
     }
 }
 

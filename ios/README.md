@@ -34,8 +34,21 @@ The app targets iOS and iPadOS 26 or later and builds for arm64.
    request use device verification. A one-time session can ask you to create
    a passkey on its first approval without saving the pairing.
 
-The app retains one-time credentials and drafts in memory. A suspended app can
-reconnect within the desktop's session limits. Quitting the app ends local access.
+With **Connect once**, the session ends after five minutes without interaction
+or 30 minutes total. Quitting the app ends the one-time connection.
+
+With **Remember this device**, you can watch a task without tapping to stay
+connected. If the Mac closes the connection while the app is in the background,
+or its 30-minute session ends, the app requests your passkey automatically.
+After verification it reopens the chat if it's still available. Text drafts
+stay in memory during reconnection. Check the chat before retrying an interrupted
+send. The app never resends it automatically.
+
+If you see **Disconnected**, tap **Sign in with passkey** or scan a new QR code.
+
+In **Projects**, live helpers appear under the chat that started them. Tap a
+helper to read its conversation. The branch button next to its parent shows
+past helpers. Answer requests and approve actions in the parent chat.
 
 ## View and save chat content
 
@@ -49,7 +62,8 @@ screenshot. It collapses beside the message button when the task finishes and
 sits above the input while you write. Tap the header to expand or collapse it.
 Screen frames are preview-only. Private takeover and desktop controls stay on the Mac.
 
-Tap a file, image or diagram to preview it. Use **Share** in the preview to
+Tap a file, image or diagram to preview it. The app shows the thumbnail while
+the original loads and reuses recent originals within that chat. Use **Share** to
 send the original or choose **Save to Files**. Sent attachments, generated images and linked files travel over
 the paired connection. Local files must be in the same granted chat folder used
 by the task. For web images the Mac contacts the public image
