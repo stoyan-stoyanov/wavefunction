@@ -39,9 +39,10 @@ The tests drive the HTTP API, so find a behavior's tests by its route or name, n
 - Real accounts, the Keychain, credentials and user repositories stay out of ordinary tests.
 - Live connector checks (`npm run test:connectors:live`) are opt-in and never use real account mutations as fixtures.
 - `HTTPServer` hostname lookup can stall 35 s on macOS CI. `conftest.py` stubs `socket.getfqdn`, the OAuth callback skips it and test subprocesses use `socketserver`.
-- A root run with `folder_grants` is remote. Keep its restricted tools and folder ceiling on resume too.
+- Remote root runs keep `folder_grants` on resume. `[]` denies files. Omission restores desktop grants.
 - Edit Remote device dicts in place. Never persist guests.
-- Frozen Python may lack CA roots. Verify packaged pairing.
+- Test packaged pairing. Keep Codex Python’s CA policy beside `ssl.py`.
+- Docker builds need helpers beside the resolved CLI on PATH.
 - Use `remote_git` for Remote reads and checkpoints. Desktop Git has broader grants.
 - On macOS, normalize Git (NFC) and Finder (NFD) paths before comparing.
 - Compare builds on Python 3.12, as CI and the app do: 3.13 strips docstring indentation, which changes `tools_sha256`.

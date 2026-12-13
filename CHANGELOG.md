@@ -4,6 +4,20 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-12
+
+### Added
+
+- Follow Computer Use from [Remote Control](https://remote.wavefunction.si), see generated images and download files shared in a chat. The live screen stays above the message box and folds away when the task finishes. ([#111](https://github.com/stoyan-stoyanov/wavefunction/pull/111))
+
+### Changed
+
+- You can send a message to any chat from a device with control enabled. Full Access, archived, helper and folderless chats use Chat mode remotely, with no file tools. ([#111](https://github.com/stoyan-stoyanov/wavefunction/pull/111))
+
+### Fixed
+
+- Building the Computer Use image on a Mac now finds Docker’s credential helper when you launch Wavefunction from Finder. Settings shows build progress and reports failures. ([#111](https://github.com/stoyan-stoyanov/wavefunction/pull/111))
+
 ## 0.8.1 - 2026-12-12
 
 ### Fixed

@@ -28,14 +28,23 @@ function show() {
   render(<ComputerSettings />);
 }
 
-it("offers a first-time build when no desktop image exists", async () => {
-  vi.mocked(api.computerStatus).mockResolvedValue({
-    ...ready,
-    image_ready: false,
-  });
+it("keeps a failed first build visible until the user retries", async () => {
+  const reason = "ERROR: failed to load Debian metadata";
+  const missing = { ...ready, image_ready: false };
+  vi.mocked(api.computerStatus)
+    .mockResolvedValueOnce(missing)
+    .mockResolvedValue({ ...missing, build_log: [reason, "Build failed with exit code 1."] });
+  const build = vi.spyOn(api, "buildComputerImage").mockResolvedValue({ started: true, building: true });
   show();
   expect(await screen.findByRole("button", { name: "Build the desktop" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(screen.getByRole("alert")).toHaveTextContent(reason);
   expect(screen.queryByRole("button", { name: "Update desktop" })).not.toBeInTheDocument();
+  fireEvent.click(retry);
+  await screen.findByText("Building the desktop image…");
+  expect(build).toHaveBeenCalledOnce();
+  expect(screen.queryByText(reason, { exact: false })).not.toBeInTheDocument();
 });
 
 it("starts a stopped engine, shows progress, and replaces the stale problem with readiness", async () => {

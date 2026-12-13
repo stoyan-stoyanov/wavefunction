@@ -163,7 +163,7 @@ async def _fetch_card(url: str) -> tuple[api.LinkPreview, bool]:
         return _card(head, url, page), True
 
 
-async def _fetch_media(url: str) -> tuple[bytes, str]:
+async def fetch_media(url: str) -> tuple[bytes, str]:
     """An image or video from a public address, whole, with its media type."""
     async with (
         httpx.AsyncClient(timeout=10, follow_redirects=False, headers=HEADERS) as client,
@@ -227,7 +227,7 @@ def register_link_previews(router) -> None:
     @router.get("/link-preview/media")
     async def link_media(url: str = Query(min_length=1, max_length=2048)):
         try:
-            body, media_type = await _fetch_media(url)
+            body, media_type = await fetch_media(url)
         except (httpx.HTTPError, RuntimeError, TimeoutError) as error:
             raise ValueError("That image or video could not be loaded.") from error
         # An SVG shown as an <img> never runs its scripts; the sandbox covers anything else.

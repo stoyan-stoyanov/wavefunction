@@ -5,13 +5,16 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import notifications
 from .coding_workspace import CODING_PROMPT
 from .remote_files import remote_git
+from .remote_media import Media
 from .repository import now_iso
 from .spec_common import ModelSpec
 from .spec_v2 import AgentSpecV2, ToolBinding
@@ -19,7 +22,10 @@ from .spec_v2 import AgentSpecV2, ToolBinding
 
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    op: Literal["list", "chat", "changes", "diff", "send", "steer", "stop", "answer"]
+    op: Literal["list", "chat", "changes", "diff", "send", "steer", "stop", "answer", "notifications", "file"]
+    rich: bool = False
+    preview: bool = False
+    file: str = Field(default="", max_length=64)
     thread: str = Field(default="", max_length=100)
     run: str | None = Field(default=None, max_length=100)
     sequence: int = 0
@@ -31,14 +37,8 @@ class Action(BaseModel):
     offset: int = Field(default=0, ge=0, le=2**31 - 1)
 
 
-def capture(ws, thread_id: str) -> dict:
-    thread = ws.thread(thread_id)
-    if (
-        thread["archived"]
-        or thread["parent_thread_id"]
-        or thread["mode"] == "full"
-        or thread["worktree_status"] == "deleted"
-    ):
+def granted_folder(ws, thread) -> tuple[str, bool]:
+    if thread["parent_thread_id"] or thread["worktree_status"] == "deleted":
         raise ValueError("Unavailable chat")
     folder = ws.checked_folder(ws.effective_folder(thread, resolve=False))
     if not folder or not Path(folder).is_dir():
@@ -46,11 +46,19 @@ def capture(ws, thread_id: str) -> dict:
     grants = [g for g in ws.services.grants() if Path(folder).is_relative_to(g.path)]
     if not grants:
         raise ValueError("Folder access removed")
+    return folder, any(g.writable for g in grants)
+
+
+def capture(ws, thread_id: str) -> dict:
+    thread = ws.thread(thread_id)
+    if thread["archived"] or thread["mode"] == "full":
+        raise ValueError("Unavailable chat")
+    folder, writable = granted_folder(ws, thread)
     return {
         "conversation": thread["conversation_id"],
         "folder": folder,
         "mode": thread["mode"],
-        "writable": thread["mode"] == "auto" and any(g.writable for g in grants),
+        "writable": thread["mode"] == "auto" and writable,
         "project": thread["project_id"],
         "model": ModelSpec.model_validate(thread["model"]).model_dump(mode="json"),
     }
@@ -61,10 +69,21 @@ def checked(ws, device: dict, thread_id: str) -> dict:
         try:
             return capture(ws, thread_id)
         except (ValueError, OSError):
-            # Every chat can be read. A missing or ineligible checkout never
-            # grants tools, task control or Git access.
+            # Keep the chat's history and model, never the desktop's tool permissions.
             thread = ws.thread(thread_id)
-            return {"conversation": thread["conversation_id"], "mode": thread["mode"], "folder": None}
+            image_folder = None
+            if thread["mode"] == "full" or thread["archived"]:
+                with suppress(ValueError, OSError):
+                    image_folder, _ = granted_folder(ws, thread)
+            return {
+                "conversation": thread["conversation_id"],
+                "mode": thread["mode"],
+                "project": thread["project_id"],
+                "model": ModelSpec.model_validate(thread["model"]).model_dump(mode="json"),
+                "folder": None,
+                "image_folder": image_folder,
+                "writable": False,
+            }
     # Older pairings remain limited to their original chats and folders.
     scope = device["chats"][thread_id]
     current = capture(ws, thread_id)
@@ -73,14 +92,17 @@ def checked(ws, device: dict, thread_id: str) -> dict:
     return current
 
 
+def grants_for(scope: dict) -> list[dict]:
+    return [{"path": scope["folder"], "writable": scope["writable"]}] if scope["folder"] else []
+
+
 def can_continue(run: dict, scope: dict) -> bool:
     spec = run.get("spec") or {}
     return (
         run["kind"] == "remote"
-        and bool(scope["folder"])
         and spec.get("working_directory") == scope["folder"]
         and spec.get("model") == scope["model"]
-        and run["input"].get("folder_grants") == [{"path": scope["folder"], "writable": scope["writable"]}]
+        and run["input"].get("folder_grants") == grants_for(scope)
     )
 
 
@@ -119,6 +141,7 @@ def listing(ws, device: dict, offset: int) -> dict:
         return {
             "projects": [dict(p) for p in projects[:page]],
             "chats": chats,
+            "notifications": True,
             "next": offset + page if max(len(rows), len(projects)) > page else None,
         }
     chats = []
@@ -132,11 +155,41 @@ def listing(ws, device: dict, offset: int) -> dict:
     return {"chats": chats}
 
 
+def notification_page(ws, after: str) -> dict:
+    # A new subscription starts now. No chat titles, prompts or replies leave the desktop here.
+    if not after:
+        return {"cursor": now_iso(), "items": []}
+    events = ws.services.repository.task_endings(
+        ws.agent_id,
+        after,
+        notifications.FINISHED + tuple(notifications.NEEDS_INPUT),
+        notifications.BATCH,
+        remote=True,
+    )
+    if not events:
+        return {"cursor": after, "items": []}
+    with ws.db() as db:
+        threads = dict(
+            db.execute(
+                "SELECT conversation_id, id FROM coding_threads WHERE conversation_id IN (SELECT value FROM json_each(?))",
+                (json.dumps([e["conversation_id"] for e in events]),),
+            ).fetchall()
+        )
+    items = {}
+    for event in events:
+        if tid := threads.get(event["conversation_id"]):
+            kind = event["event_type"]
+            items[tid] = {"thread": tid, "kind": kind if kind in notifications.FINISHED else "input"}
+    return {"cursor": events[-1]["created_at"], "items": list(items.values())}
+
+
 def excerpt(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "\n… [See the rest on the desktop]"
 
 
-def transcript(services, tid: str, scope: dict, previous: str, control: bool) -> dict:
+def transcript(
+    services, tid: str, scope: dict, previous: str, control: bool, media: Media | None = None
+) -> dict:
     repo = services.repository
     owner = services.coding_workspace.agent_id
     summary = repo.conversation_summary(owner, scope["conversation"])
@@ -149,14 +202,21 @@ def transcript(services, tid: str, scope: dict, previous: str, control: bool) ->
     versions = repo.recent_run_versions(owner, scope["conversation"], 6)
     model = services.coding_workspace.thread(tid)["model"]
     model_name = "Offline demo" if model["provider"] == "demo" else model["model"][:100]
+    key = scope_id(tid, scope)
     revision = hashlib.sha256(
-        json.dumps([tid, scope, summary, versions, findings, control, model_name]).encode()
+        json.dumps([tid, scope, summary, versions, findings, control, model_name, media is not None]).encode()
     ).hexdigest()
+    if media and media.scope != key:
+        previous = ""
     # A queued backlog can push the running task off the last page.
     if previous == revision and (not running or any(row[0] == running for row in versions)):
         return {"unchanged": True}
     rows = repo.conversation_page(owner, scope["conversation"], limit=6)["runs"]
-    messages = []
+    messages: list[dict] = []
+    screen = {}
+    if media:
+        media.begin(key)
+        screen = media.screen(services, scope["conversation"])
     questions = []
     remote = False
     compacting = False
@@ -170,9 +230,12 @@ def transcript(services, tid: str, scope: dict, previous: str, control: bool) ->
                 )
             continue
         data = row["input"]
+        start = len(messages)
         messages.append(
             {"role": "user", "text": excerpt(str(data.get("display_text") or data.get("text") or ""), 4000)}
         )
+        if media:
+            messages[-1]["_uploads"] = data.get("initial_reference_files", data.get("reference_files", []))
         events = repo.list_run_events(
             row["id"],
             limit=60,
@@ -226,13 +289,21 @@ def transcript(services, tid: str, scope: dict, previous: str, control: bool) ->
                     messages.pop()
                 role = "user" if kind == "steering_requested" else "assistant"
                 messages.append({"role": role, "text": excerpt(text, 8000)})
+                if media and role == "user":
+                    messages[-1]["_uploads"] = payload.get("reference_files", [])
+        if media:
+            turns = messages[start:]
+            media.decorate(services, scope, row["id"], turns)
+            messages[start:] = turns
         if row["status"] in ("failed", "cancelled"):
             messages.append({"role": "status", "text": "Task " + row["status"]})
     return {
         "revision": revision,
-        "scope": scope_id(tid, scope),
+        "scope": key,
+        **screen,
         "control": control,
-        "view_only": not scope["folder"],
+        "view_only": False,
+        "chat_only": not scope["folder"],
         "messages": messages[-16:],
         "run": running,
         "activity": repo.remote_activity(owner, running) if running and not compacting else [],
@@ -253,12 +324,12 @@ async def start_task(services, tid: str, scope: dict, text: str) -> None:
     # previous helpers, or grants for unrelated folders. Rehydration uses this spec.
     ws = services.coding_workspace
     thread = ws.thread(tid)
-    folder = ws.checked_folder(scope["folder"])
-    if not folder or thread["conversation_id"] != scope["conversation"]:
+    folder = ws.checked_folder(scope["folder"]) if scope["folder"] else None
+    if folder != scope["folder"] or thread["conversation_id"] != scope["conversation"]:
         raise ValueError("Chat changed")
     write = scope["writable"]
     ws.cleanup.touch(folder)
-    tools = ["read_file", "search_files", "find_files", "calculator"]
+    tools = ["read_file", "search_files", "find_files", "calculator"] if folder else []
     if write:
         tools += ["edit_file", "write_file"]
     spec = AgentSpecV2(
@@ -279,26 +350,48 @@ async def start_task(services, tid: str, scope: dict, text: str) -> None:
         desktop_copy=tid,
         queue_if_busy=False,
         local_read_only=not write,
-        folder_grants=[{"path": folder, "writable": write}],
+        folder_grants=grants_for(scope),
     )
     with ws.db() as db:
         db.execute("UPDATE coding_threads SET updated_at = ? WHERE id = ?", (now_iso(), tid))
 
 
-async def dispatch(services, device: dict, request: dict[str, Any]) -> dict:
+async def dispatch(services, device: dict, request: dict[str, Any], media: Media | None = None) -> dict:
     action = Action.model_validate(request)
     ws = services.coding_workspace
     tid = action.thread
+    if not device.get("all_chats") or not device["control"]:
+        media = None
     if action.op == "list":
-        return {**listing(ws, device, action.offset), "control": device["control"]}
+        return {
+            **listing(ws, device, action.offset),
+            "control": device["control"],
+            "media": media is not None,
+        }
+    if action.op == "notifications":
+        if not device.get("all_chats"):
+            raise ValueError("Unavailable")
+        return notification_page(ws, action.revision)
     scope = checked(ws, device, tid)
     if action.op == "chat":
+        if media and action.rich:
+            result = await asyncio.to_thread(transcript, services, tid, scope, action.revision, True, media)
+            if not device["control"] or checked(ws, device, tid) != scope:
+                raise ValueError("Chat changed")
+            return result
         return transcript(services, tid, scope, action.revision, device["control"])
-    if not scope["folder"]:
-        raise ValueError("View only")
     if (device.get("all_chats") or action.scope) and action.scope != scope_id(tid, scope):
         raise ValueError("Chat changed")
+    if action.op == "file":
+        if not media:
+            raise ValueError("Files unavailable")
+        result = await media.read(action.scope, action.file, action.offset, action.preview)
+        if not device["control"] or checked(ws, device, tid) != scope:
+            raise ValueError("Chat changed")
+        return result
     if action.op in ("changes", "diff"):
+        if not scope["folder"]:
+            raise ValueError("Files unavailable")
         state = await remote_git(ws, scope["folder"], "state")
         paths = [f["path"] for f in state["files"]]
         if checked(ws, device, tid) != scope:
@@ -335,6 +428,8 @@ async def dispatch(services, device: dict, request: dict[str, Any]) -> dict:
         elif not running or action.run != running:
             raise ValueError("Task changed")
         elif action.op == "stop":
+            if not scope["folder"] and not can_continue(repo.get_run(running), scope):
+                raise ValueError("Continue on the desktop")
             await services.runtime.cancel(running)
         elif not can_continue(repo.get_run(running), scope):
             raise ValueError("Continue on the desktop")

@@ -34,7 +34,8 @@ export type Thread = {
   status?: string;
 };
 type Project = { id: string; name: string; icon?: string; icon_color?: string; items: Thread[] };
-type Listing = { projects?: Omit<Project, "items">[]; chats: Thread[]; control: boolean; next?: number };
+type Access = { control: boolean; media?: boolean };
+type Listing = Access & { projects?: Omit<Project, "items">[]; chats: Thread[]; next?: number };
 export type Request = <T>(message: Record<string, unknown>) => Promise<T | undefined>;
 export type Session = {
   once: boolean;
@@ -141,10 +142,10 @@ function Projects({
   openSettings: () => void;
   current?: string;
   request: Request;
-  select: (thread: Thread, control: boolean) => void;
+  select: (thread: Thread, access: Access) => void;
 } & Pick<Session, "revision">) {
   const [projects, setProjects] = useState<Project[]>();
-  const [allowed, setAllowed] = useState(false);
+  const [access, setAccess] = useState<Access>({ control: false });
   const [search, setSearch] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [syncing, setSyncing] = useState(true);
@@ -167,7 +168,7 @@ function Projects({
         if (!groups.has(id)) groups.set(id, { id, name: thread.project || "Unassigned", items: [] });
         groups.get(id)!.items.push(thread);
       }
-      setAllowed(data.control);
+      setAccess({ control: data.control, media: data.media });
       setProjects([...groups.values()]);
     }
     void load().finally(() => {
@@ -239,7 +240,7 @@ function Projects({
             current={current}
             project={project}
             query={query}
-            select={(item) => select(item, allowed)}
+            select={(item) => select(item, access)}
           />
         ))}
         {shown && !shown.length && (
@@ -263,7 +264,7 @@ function Projects({
 }
 
 export function Workspace({ rpc, once, exit, paused, revision }: Session) {
-  const [selected, setSelected] = useState<{ thread: Thread; control: boolean }>();
+  const [selected, setSelected] = useState<{ thread: Thread } & Access>();
   const [error, setError] = useState("");
   const [settings, setSettings] = useState(false);
   // Sidebar and chat can refresh together. The encrypted channel accepts one
@@ -280,7 +281,7 @@ export function Workspace({ rpc, once, exit, paused, revision }: Session) {
       );
       const result = await reply;
       if (result?.error) {
-        setError(result.error);
+        if (message.op !== "file") setError(result.error);
         return;
       }
       return result as T;
@@ -304,8 +305,8 @@ export function Workspace({ rpc, once, exit, paused, revision }: Session) {
             request={request}
             revision={revision + listRefresh}
             openSettings={() => setSettings(true)}
-            select={(thread, control) => {
-              setSelected({ thread, control });
+            select={(thread, access) => {
+              setSelected({ thread, ...access });
               setError("");
             }}
           />

@@ -1,4 +1,5 @@
 from pathlib import Path
+import ssl
 import sys
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
@@ -15,6 +16,12 @@ datas = [
     # reason as the skills: nothing imports it, it is copied out and handed to `docker build`.
     (str(project_dir / "src" / "wavefunction" / "sandbox_image"), "wavefunction/sandbox_image"),
 ]
+# The Codex Python distribution loads this policy beside ssl.py on every
+# SSLContext creation, including when the caller supplies its own CA bundle.
+ssl_policy = Path(ssl.__file__).with_name("codex-rejected-cas.pem")
+if ssl_policy.is_file():
+    datas.append((str(ssl_policy), "."))
+
 # Run only as `-m` modules — the bundled connectors and the file tools' helper — so nothing
 # imports them where PyInstaller's analysis would see.
 hiddenimports = ["wavefunction.microsoft_mcp", "wavefunction.mail_mcp", "wavefunction.n8n_mcp", "wavefunction.fileops", "wavefunction.pty_process"]

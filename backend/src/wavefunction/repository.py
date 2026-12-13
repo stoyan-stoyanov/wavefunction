@@ -511,19 +511,26 @@ class Repository:
             )
 
     def task_endings(
-        self, project_id: str, after: str, event_types: tuple[str, ...], limit: int
+        self, project_id: str, after: str, event_types: tuple[str, ...], limit: int, *, remote: bool = False
     ) -> list[dict]:
         """Events since `after` that end or pause a user's own task, oldest first: not a helper's
         or a compaction's. Only the opening of a reply or error is read."""
         placeholders = ",".join("?" for _ in event_types)
+        kinds = "('user', 'remote')" if remote else "('user')"
+        preview = (
+            ""
+            if remote
+            else (
+                ", substr(json_extract(e.payload_json, '$.text'), 1, 400) AS text, "
+                "substr(json_extract(e.payload_json, '$.message'), 1, 400) AS message"
+            )
+        )
         with self._history(project_id) as connection:
             return as_dicts(
                 connection.execute(
-                    "SELECT e.id, e.event_type, e.created_at, r.conversation_id, "
-                    "substr(json_extract(e.payload_json, '$.text'), 1, 400) AS text, "
-                    "substr(json_extract(e.payload_json, '$.message'), 1, 400) AS message "
+                    f"SELECT e.id, e.event_type, e.created_at, r.conversation_id{preview} "
                     f"FROM run_events e JOIN runs r ON r.id = e.run_id WHERE e.event_type IN ({placeholders}) "
-                    "AND e.created_at > ? AND r.kind = 'user' AND r.parent_run_id IS NULL "
+                    f"AND e.created_at > ? AND r.kind IN {kinds} AND r.parent_run_id IS NULL "
                     "ORDER BY e.created_at LIMIT ?",
                     (*event_types, after, limit),
                 )
@@ -554,6 +561,32 @@ class Repository:
             ):
                 totals[parent] = merge_usage(totals.get(parent), json.loads(usage or "{}"))
         return totals
+
+    def remote_screen(self, project_id: str, conversation_id: str) -> tuple[str, str] | None:
+        """The dock outlives the message page. Only an agent screenshot can update it."""
+        with self._history(project_id) as db:
+            row = db.execute(
+                "SELECT r.id, json_extract(e.payload_json, '$.file') FROM runs r "
+                "JOIN run_events e ON e.run_id = r.id WHERE r.conversation_id = ? "
+                "AND e.event_type = 'screenshot' ORDER BY r.rowid DESC, e.sequence DESC LIMIT 1",
+                (conversation_id,),
+            ).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def remote_outputs(self, project_id: str, run_id: str) -> tuple[str | None, list]:
+        """Project only the run folder and image tool results."""
+        with self._history(project_id) as db:
+            (folder,) = db.execute(
+                "SELECT json_extract(spec_json,'$.working_directory') FROM runs WHERE id = ?", (run_id,)
+            ).fetchone()
+            images = db.execute(
+                "SELECT json_extract(payload_json,'$.result') FROM run_events WHERE run_id = ? "
+                "AND event_type = 'tool_completed' AND (node_id IN ('generate_image','edit_image') "
+                "OR json_extract(payload_json, '$.tool') IN ('generate_image','edit_image')) "
+                "ORDER BY sequence DESC LIMIT 8",
+                (run_id,),
+            ).fetchall()
+        return folder, [row[0] for row in reversed(images)]
 
     def remote_activity(self, project_id: str, run_id: str) -> list[dict]:
         """Just the live status transitions. Never send tool inputs, results or reasoning."""
