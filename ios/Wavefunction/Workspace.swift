@@ -1,25 +1,34 @@
 import SwiftUI
 
 struct Workspace: View {
+    private enum Page: Hashable {
+        case chat(String)
+        case settings
+    }
+
     let remote: Remote
-    @State private var selection: String?
+    @State private var columns: NavigationSplitViewVisibility = .all
+    @State private var selection: Page?
     @State private var searching = false
     @State private var query = ""
-    @State private var settings = false
     @State private var archived: Set<String> = []
     @FocusState private var searchFocused: Bool
     #if os(iOS)
     @Environment(\.scenePhase) private var scene
+    @Environment(\.horizontalSizeClass) private var width
+    private var split: Bool { width == .regular }
+    #else
+    private var split: Bool { true }
     #endif
 
     private var search: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var selected: Chat? {
-        guard let selection else { return nil }
-        return remote.projects.lazy.compactMap { $0.chats.first { $0.id == selection } }.first
+        guard case let .chat(id) = selection else { return nil }
+        return remote.projects.lazy.compactMap { $0.chats.first { $0.id == id } }.first
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             List(selection: $selection) {
                 if searching {
                     searchBox
@@ -44,7 +53,7 @@ struct Workspace: View {
             .navigationLinkIndicatorVisibility(.hidden)
             .navigationTitle("Projects")
             #if os(iOS)
-            .toolbarTitleDisplayMode(.inlineLarge)
+            .toolbarTitleDisplayMode(split ? .inline : .inlineLarge)
             #endif
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
@@ -59,7 +68,7 @@ struct Workspace: View {
             .overlay { if remote.refreshing && remote.projects.isEmpty { ProgressView("Loading projects…") } }
             .refreshable { await remote.refreshProjects() }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Button { settings = true } label: {
+                Button { selection = .settings } label: {
                     HStack {
                         Label("Settings", systemImage: "gearshape").font(.body.weight(.medium))
                         Spacer()
@@ -71,21 +80,38 @@ struct Workspace: View {
                 .buttonStyle(.plain)
                 .background(Color.canvas)
             }
-        } detail: {
-            if let chat = selected {
-                Conversation(remote: remote, chat: chat).id(chat.id)
-            } else {
-                VStack(spacing: 18) {
-                    Mark()
-                    Text("Choose a chat").font(.title2.bold())
-                    Text("Select a conversation from Projects.").foregroundStyle(.secondary)
+            .navigationSplitViewColumnWidth(min: 230, ideal: 266, max: 300)
+            .overlay(alignment: .trailing) {
+                if split {
+                    Rectangle().fill(.secondary.opacity(0.28)).frame(width: 1)
+                        .ignoresSafeArea().allowsHitTesting(false)
                 }
             }
+        } detail: {
+            Group {
+                if selection == .settings {
+                    Preferences(remote: remote)
+                } else if let chat = selected {
+                    Conversation(remote: remote, chat: chat, split: split).id(chat.id)
+                } else {
+                    VStack(spacing: 18) {
+                        Mark()
+                        Text("Choose a chat").font(.title2.bold())
+                        Text("Select a conversation from Projects.").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 320, ideal: 390, max: .infinity)
         }
         .navigationSplitViewStyle(.balanced)
-        .sheet(isPresented: $settings) { Preferences(remote: remote) }
+        .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { swipe in
+            remote.interacted()
+            let translation = swipe.translation
+            guard !split, case .chat = selection, translation.width > 76,
+                  translation.width > abs(translation.height) * 1.8 else { return }
+            selection = nil
+        })
         .onChange(of: selection) { remote.interacted() }
-        .onChange(of: settings) { remote.interacted() }
         .onChange(of: query) { remote.interacted() }
         #if os(iOS)
         .task(id: "\(remote.generation)-\(scene == .active)-\(remote.alerts.enabled)-\(remote.alerts.supported)") {
@@ -96,16 +122,15 @@ struct Workspace: View {
         .onChange(of: remote.alerts.selection) { _, thread in
             guard let thread else { return }
             remote.alerts.selection = nil
-            settings = false
             query = ""
-            selection = thread
+            selection = .chat(thread)
             if selected == nil { Task { await remote.refreshProjects() } }
         }
         #endif
         .onChange(of: remote.projects.flatMap { $0.chats.map(\.id) }) { _, ids in
-            if let selection, !ids.contains(selection) {
+            if case let .chat(id) = selection, !ids.contains(id) {
                 self.selection = nil
-                remote.drafts[selection] = nil
+                remote.drafts[id] = nil
             }
         }
     }
@@ -151,7 +176,7 @@ struct Workspace: View {
 
     private func rows(_ chats: [Chat]) -> some View {
         ForEach(ordered(chats)) { chat in
-            NavigationLink(value: chat.id) {
+            NavigationLink(value: Page.chat(chat.id)) {
                 HStack(spacing: 7) {
                     if chat.parent_thread_id != nil {
                         Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary)
@@ -210,36 +235,30 @@ private extension Project {
 
 private struct Preferences: View {
     let remote: Remote
-    @Environment(\.dismiss) private var dismiss
     @AppStorage("appearance") private var appearance = "System"
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Appearance") {
-                    Picker("Theme", selection: $appearance) {
-                        ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
-                    }.pickerStyle(.segmented)
-                }
-                #if os(iOS)
-                NotificationSettings(alerts: remote.alerts)
-                #endif
-                Section {
-                    Button(role: .destructive) {
-                        dismiss()
-                        remote.end()
-                    } label: { Label("Disconnect", systemImage: "rectangle.portrait.and.arrow.right") }
-                } header: { Text("Connection") } footer: {
-                    Text(remote.guest ? "Scan a new code to connect again." : "Your device stays paired. Use your passkey to reconnect.")
-                }
+        Form {
+            Section("Appearance") {
+                Picker("Theme", selection: $appearance) {
+                    ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
+                }.pickerStyle(.segmented)
             }
-            .formStyle(.grouped)
-            .navigationTitle("Settings")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            #if os(iOS)
+            NotificationSettings(alerts: remote.alerts)
+            #endif
+            Section {
+                Button(role: .destructive) {
+                    remote.end()
+                } label: { Label("Disconnect", systemImage: "rectangle.portrait.and.arrow.right") }
+            } header: { Text("Connection") } footer: {
+                Text(remote.guest ? "Scan a new code to connect again." : "Your device stays paired. Use your passkey to reconnect.")
+            }
         }
-        .preferredColorScheme(appearance == "System" ? nil : appearance == "Light" ? .light : .dark)
-        #if os(macOS)
-        .frame(width: 370, height: 345)
+        .formStyle(.grouped)
+        .navigationTitle("Settings")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
         #endif
     }
 }

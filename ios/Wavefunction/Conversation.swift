@@ -4,9 +4,17 @@ import UniformTypeIdentifiers
 import PhotosUI
 #endif
 
+private extension EnvironmentValues {
+    var verticalToolbar: Bool {
+        if #available(iOS 27.1, macOS 27.1, *) { return toolbarVerticalEdge != nil }
+        return false
+    }
+}
+
 struct Conversation: View {
     let remote: Remote
     let chat: Chat
+    let split: Bool
     @State private var transcript: Transcript?
     @State private var error: String?
     @State private var busy = false
@@ -24,13 +32,13 @@ struct Conversation: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showHeader = true
     @State private var scrolling = false
+    @State private var dragging = false
+    @State private var headerOrigin: Int?
     @State private var fetchID = UUID()
     @FocusState private var editing: Bool
     @Environment(\.scenePhase) private var scene
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.verticalToolbar) private var verticalToolbar
     @Environment(\.dismiss) private var dismiss
-    #endif
 
     private var draft: Binding<String> {
         Binding(get: { remote.drafts[chat.id] ?? "" }, set: { newValue in
@@ -53,35 +61,21 @@ struct Conversation: View {
                     Button("Refresh") { Task { await refresh(force: true) } }
                 }.padding()
             }
-            if let transcript {
-                #if os(iOS)
-                ComputerDock(
-                    data: transcript,
-                    source: ChatFiles(remote: remote, thread: chat.id, scope: transcript.scope),
-                    composing: showComposer
-                ) {
-                    if showComposer { composer(transcript) } else { controls(transcript) }
-                }
-                #else
-                if showComposer { composer(transcript) } else { controls(transcript) }
-                #endif
-            }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: transcript?.computerActive == true)
         .background(Color.canvas)
-        .navigationTitle(chat.title)
+        .navigationTitle(split ? chat.title : "")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarVisibility(showHeader ? .visible : .hidden, for: .navigationBar)
+        .toolbarVisibility(split || verticalToolbar ? .visible : .hidden, for: .navigationBar)
+        .overlay(alignment: .top) {
+            if !split && (showHeader || transcript == nil) {
+                compactHeader.transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showHeader)
         #endif
         .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                if let transcript, transcript.hasFiles {
-                    Button("Changes", systemImage: "doc.text.magnifyingglass") { showChanges = true }
-                }
-                Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh(force: true) } }
-                    .disabled(busy)
-            }
+            ToolbarItemGroup(placement: .primaryAction) { chatActions }
         }
         .sheet(isPresented: $showChanges) {
             if let data = transcript {
@@ -130,6 +124,44 @@ struct Conversation: View {
         .onChange(of: showComposer) { remote.interacted() }
     }
 
+    @ViewBuilder private var chatActions: some View {
+        if transcript?.hasFiles == true {
+            Button("Changes", systemImage: "doc.text.magnifyingglass") { showChanges = true }
+        }
+        Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh(force: true) } }
+            .disabled(busy)
+    }
+
+    #if os(iOS)
+    // A floating header never resizes the scroll view that controls its visibility.
+    private var compactHeader: some View {
+        HStack(spacing: 10) {
+            if !verticalToolbar {
+                Button("Projects", systemImage: "chevron.backward") { dismiss() }
+                    .buttonStyle(.glass).buttonBorderShape(.circle)
+            }
+            Text(chat.title.isEmpty ? "New chat" : chat.title)
+                .font(.headline).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            if !verticalToolbar {
+                HStack(spacing: 0) { chatActions }
+                    .buttonStyle(HeaderButton())
+                    .glassEffect(.regular, in: .capsule)
+            }
+        }
+        .labelStyle(.iconOnly).controlSize(.large)
+        .padding(.horizontal, verticalToolbar ? 20 : 12).frame(height: verticalToolbar ? 44 : 60)
+        .background(.ultraThinMaterial, ignoresSafeAreaEdges: .top)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private struct HeaderButton: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.frame(width: 44, height: 44).contentShape(Rectangle())
+                .opacity(configuration.isPressed ? 0.5 : 1)
+        }
+    }
+    #endif
+
     nonisolated private static func importFiles(_ urls: [URL], addingTo files: [Remote.Upload]) throws -> [Remote.Upload] {
         var result = files
         var remaining = files.reduce(20 * 1024 * 1024, { $0 - $1.bytes.count })
@@ -153,7 +185,9 @@ struct Conversation: View {
     private func timeline(_ data: Transcript) -> some View {
         ScrollViewReader { reader in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 19) {
+                // The desktop sends at most 16 messages. Measure the actual Markdown
+                // heights even on rotation instead of estimating offscreen rows.
+                VStack(alignment: .leading, spacing: 19) {
                     if data.messages.isEmpty && data.run == nil {
                         Text("No messages yet").foregroundStyle(.secondary)
                     }
@@ -187,60 +221,83 @@ struct Conversation: View {
                         Questions(data: data, busy: busy, touch: remote.interacted) { act(.answer($0), on: data) }
                             .id("\(data.run ?? "")-\(data.sequence ?? 0)")
                     }
-                    Color.clear.frame(height: 19).id("bottom")
+                    Color.clear.frame(height: 1).id("bottom")
                 }
                 .frame(maxWidth: 760, alignment: .leading)
-                .padding(.horizontal, 20).padding(.top, 18)
+                .padding(.horizontal, 20).padding(.top, split ? 18 : verticalToolbar ? 62 : 78)
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(following ? .bottom : nil, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
-            #if os(iOS)
-            .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { swipe in
-                let translation = swipe.translation
-                guard width == .compact, translation.width > 76,
-                      translation.width > abs(translation.height) * 1.8 else { return }
-                editing = false
-                dismiss()
-            })
-            #endif
             .onScrollPhaseChange { _, phase in
+                if phase == .interacting { remote.interacted() }
                 scrolling = phase == .interacting || phase == .decelerating
+                dragging = phase == .interacting
+                if phase != .interacting { headerOrigin = nil }
             }
             .onScrollGeometryChange(for: ChatScroll.self, of: ChatScroll.init) { previous, current in
-                if current.nearEnd || (scrolling && previous.height == current.height) {
+                let moved = scrolling && previous.viewport == current.viewport && previous.position != current.position
+                if current.nearEnd || moved {
                     following = current.nearEnd
                 }
                 // Let someone read a few lines back without immediately covering them with a button.
                 if following || current.nearEnd { showJump = false }
                 else if current.farFromEnd { showJump = true }
-                // Ignore rubber-banding and viewport changes caused by the keyboard or toolbar.
-                if current.fits {
+                guard !split else { return }
+                if !current.hasRoomForHeader || current.position <= 1 {
                     showHeader = true
-                } else if scrolling && previous.height == current.height && previous.position != current.position {
-                    showHeader = current.position < previous.position
-                } else if !scrolling && current.atEnd && current.hasRoomForHeader {
+                    headerOrigin = nil
+                } else if current.atEnd {
                     showHeader = false
+                    headerOrigin = nil
+                } else if moved && dragging {
+                    let origin = headerOrigin ?? previous.position
+                    let distance = current.position - origin
+                    if showHeader ? distance > 28 : distance < -24 {
+                        showHeader.toggle()
+                        headerOrigin = current.position
+                    } else {
+                        headerOrigin = showHeader ? min(origin, current.position) : max(origin, current.position)
+                    }
+                } else if previous.viewport != current.viewport {
+                    headerOrigin = nil
                 }
             }
-            .onChange(of: data.messages) { _, _ in
-                if following && !scrolling { reader.scrollTo("bottom", anchor: .bottom) }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if showJump {
-                    glassButton("Jump to latest", icon: "arrow.down", diameter: 44) {
-                        following = true
-                        showJump = false
-                        showHeader = false
-                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) {
-                            reader.scrollTo("bottom", anchor: .bottom)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                dock(data)
+                    .overlay(alignment: .topTrailing) {
+                        if showJump {
+                            glassButton("Jump to latest", icon: "arrow.down", diameter: 44) {
+                                following = true
+                                showJump = false
+                                showHeader = false
+                                withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) {
+                                    reader.scrollTo("bottom", anchor: .bottom)
+                                }
+                            }
+                            .padding(.trailing, 26).offset(y: -54)
                         }
                     }
-                    .padding(.trailing, 26).padding(.bottom, 10)
-                }
+                    .padding(.top, 8)
             }
+            .scrollEdgeEffectHidden(true, for: .bottom)
         }
+    }
+
+    @ViewBuilder private func dock(_ data: Transcript) -> some View {
+        #if os(iOS)
+        ComputerDock(
+            data: data,
+            source: ChatFiles(remote: remote, thread: chat.id, scope: data.scope),
+            composing: showComposer
+        ) {
+            if showComposer { composer(data) } else { controls(data) }
+        }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: data.computerActive)
+        #else
+        if showComposer { composer(data) } else { controls(data) }
+        #endif
     }
 
     private func composer(_ data: Transcript) -> some View {
@@ -458,8 +515,7 @@ private struct ApprovalCard: View {
 
 private struct ChatScroll: Equatable {
     let position: Int
-    let height: Int
-    let fits: Bool
+    let viewport: CGSize
     let hasRoomForHeader: Bool
     let nearEnd: Bool
     let farFromEnd: Bool
@@ -468,17 +524,15 @@ private struct ChatScroll: Equatable {
     init(_ geometry: ScrollGeometry) {
         // Bars can change the insets without changing the container size.
         // Ignore that movement when deciding which way the user is scrolling.
-        let viewport = geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
-        let end = max(0, geometry.contentSize.height - viewport)
+        let height = geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
+        viewport = CGSize(width: geometry.containerSize.width, height: height)
+        let end = max(0, geometry.contentSize.height - height)
         let offset = min(end, max(0, geometry.contentOffset.y + geometry.contentInsets.top))
-        position = Int(offset / 8)
-        height = Int(viewport)
-        fits = end < 1
-        // Hiding the header must leave enough content to scroll it back into view.
-        hasRoomForHeader = end > 90
+        position = Int(offset)
+        hasRoomForHeader = end > 60
         nearEnd = end - offset <= 128
-        farFromEnd = end - offset > min(360, max(200, viewport * 0.55))
-        atEnd = end - offset < 1
+        farFromEnd = end - offset > min(360, max(200, height * 0.55))
+        atEnd = end - offset <= 4
     }
 }
 

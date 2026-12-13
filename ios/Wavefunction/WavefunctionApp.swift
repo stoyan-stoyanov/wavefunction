@@ -67,7 +67,6 @@ struct Root: View {
                                 .font(.subheadline).padding().glassEffect().padding()
                         }
                     }
-                    .simultaneousGesture(DragGesture().onEnded { _ in remote.interacted() })
             } else {
                 GeometryReader { frame in
                     ScrollView {

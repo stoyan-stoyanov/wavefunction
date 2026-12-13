@@ -49,8 +49,8 @@ screenshot. It collapses beside the message button when the task finishes and
 sits above the input while you write. Tap the header to expand or collapse it.
 Screen frames are preview-only. Private takeover and desktop controls stay on the Mac.
 
-Tap a file or image to preview or share it. Tap its download arrow to save the
-original in Files. Sent attachments, generated images and linked files travel over
+Tap a file, image or diagram to preview it. Use **Share** in the preview to
+send the original or choose **Save to Files**. Sent attachments, generated images and linked files travel over
 the paired connection. Local files must be in the same granted chat folder used
 by the task. For web images the Mac contacts the public image
 host. If a file has changed on the Mac, refresh the chat and try again.
