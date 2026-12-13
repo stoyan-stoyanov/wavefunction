@@ -10,6 +10,18 @@ permissions:
 concurrency:
   group: release-${{ github.ref }}
 jobs:
+  # Vercel and Render deploy from main. Check the public endpoints independently
+  # so an outage can be retried without repeating either signed build.
+  remote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scripts/verify-remote-production.sh
   macos:
     # Pinned, not macos-latest: a Mac app runs on newer macOS but not older, and what builds a
     # release shouldn't change without a commit. `native` in checks.yml uses the same image.

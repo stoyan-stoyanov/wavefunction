@@ -56,9 +56,12 @@ import Foundation
         }
         let start = try await alerts(after: "")
         guard start.items.isEmpty else { throw LinkError.invalid }
-        guard initial.mode == "full", initial.sendRestriction == nil, !initial.hasFiles,
+        guard initial.mode == "full", initial.sendRestriction == nil, initial.hasFiles,
+              initial.models?.contains(where: { $0.selected }) == true,
               let command = initial.command(for: chat.id, .message("fixture: question")),
-              try await remote.request(command).verifiedReply().accepted == true else { throw LinkError.invalid }
+              let selected = initial.models?.first(where: { $0.selected }) else { throw LinkError.invalid }
+        guard initial.command(for: chat.id, .model(selected.id)) != nil else { throw LinkError.invalid }
+        try await remote.perform(command, files: [Remote.Upload(name: "from-phone.txt", bytes: Data(repeating: 65, count: 22000))])
         var current = try await read(chat)
         for _ in 0..<25 where current.questions.isEmpty {
             try await Task.sleep(for: .milliseconds(300))
@@ -81,6 +84,27 @@ import Foundation
         guard finished.items.contains(where: { $0.thread == chat.id && $0.kind == "run_completed" }),
               try await alerts(after: finished.cursor).items.isEmpty,
               current.messages.contains(where: { $0.text.contains("Stop here for now") }) else { throw LinkError.invalid }
+        guard current.messages.flatMap({ $0.files ?? [] }).contains(where: { $0.name == "from-phone.txt" && $0.size == 22000 }),
+              let reduce = current.command(for: chat.id, .mode("auto")) else { throw LinkError.invalid }
+        try await remote.perform(reduce)
+        current = try await read(chat)
+        guard current.mode == "auto", let prompt = current.command(for: chat.id, .message("fixture: approval")) else { throw LinkError.invalid }
+        try await remote.perform(prompt)
+        for _ in 0..<30 {
+            current = try await read(chat)
+            if current.approvals?.isEmpty == false { break }
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        guard let card = current.approvals?.first, card.requests.first?.command == "echo Ran outside the sandbox",
+              try await alerts(after: finished.cursor).items.contains(where: { $0.kind == "approval" && $0.thread == chat.id }),
+              let approve = current.command(for: chat.id, .decide(card, true)),
+              try await remote.request(approve).verifiedReply().challenge != nil,
+              let decline = current.command(for: chat.id, .decide(card, false)) else { throw LinkError.invalid }
+        // System authentication can suspend heartbeats beyond the normal guest idle limit.
+        remote.setActive(false)
+        try await Task.sleep(for: .seconds(14))
+        remote.setActive(true)
+        try await remote.perform(decline)
         current = try await read(codeChat)
         guard current.hasFiles, let edit = current.command(for: codeChat.id, .message("fixture: sensor")),
               try await remote.request(edit).verifiedReply().accepted == true else { throw LinkError.invalid }
@@ -121,7 +145,7 @@ import Foundation
         guard let transfers = chats.first(where: { $0.title == "Transfers" }) else { throw LinkError.invalid }
         let history = try await read(transfers)
         let generated = history.messages.flatMap { $0.files ?? [] }.filter(\.picture)
-        guard history.mode == "full", !history.hasFiles, generated.count == 3, Set(generated.map(\.id)).count == 3,
+        guard history.mode == "full", history.hasFiles, generated.count == 3, Set(generated.map(\.id)).count == 3,
               let sample = history.messages.first?.files?.first, sample.name == "sample.txt"
         else { throw LinkError.invalid }
         var original = Data()

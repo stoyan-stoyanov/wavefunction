@@ -88,7 +88,7 @@ def main():
                 assert app.wait(90) == 0
                 assert not api.get("/api/remote").json()["devices"]
                 print(
-                    "Passed pairing, resume with draft, Full Access chat, alerts, answer, Code edit, "
+                    "Passed pairing, resume with draft, Full Access chat, upload, mode change, approval challenge and decline, alerts, answer, Code edit, "
                     "diff, HTML, CSV, PDF, PNG, thumbnail, video, generated images, chunked download and disconnect."
                 )
         finally:

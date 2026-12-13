@@ -268,6 +268,13 @@ def check(browser, ui, token, folder):
     records = folder.parent / "app-data" / "remote-pairings.json"
     guest = check_guest(browser, desktop, records)
     phone = browser.new_page(viewport={"width": 390, "height": 844})
+    phone.context.grant_permissions(["notifications"])
+    phone.add_init_script("""
+      window.alerts = [];
+      ServiceWorkerRegistration.prototype.showNotification = async (title, options) => {
+        window.alerts.push([title, options.body]);
+      };
+    """)
     cdp = phone.context.new_cdp_session(phone)
     cdp.send("WebAuthn.enable")
     cdp.send(
@@ -366,6 +373,8 @@ def check(browser, ui, token, folder):
     click(phone, "Back to projects")
     phone.get_by_role("heading", name="Projects").wait_for()
     click(phone, "Settings")
+    phone.get_by_role("checkbox", name="Approval requests").click()
+    phone.wait_for_function("""() => localStorage.getItem("wavefunction.remote.approvals") === "on" """)
     click(phone, "Disconnect")
     phone.reload()
     click(phone, "Unlock")
@@ -373,6 +382,30 @@ def check(browser, ui, token, folder):
     phone.get_by_role("article", name="Welcome to Wavefunction").wait_for()
     print("Both projects were visible. Reconnected with the saved passkey.", flush=True)
     message = phone.get_by_role("textbox", name="Message")
+    click(phone, "Message Wavefunction")
+    mode = phone.get_by_role("combobox", name="Access mode")
+    mode.select_option("plan")
+    phone.wait_for_function(
+        """() => document.querySelector('select[aria-label="Access mode"]:enabled')?.value === 'plan'"""
+    )
+    mode.select_option("auto")
+    phone.wait_for_function(
+        """() => document.querySelector('select[aria-label="Access mode"]:enabled')?.value === 'auto'"""
+    )
+    phone.locator('input[type="file"]').set_input_files(
+        {"name": "remote.txt", "mimeType": "text/plain", "buffer": b"test" * 5000}
+    )
+    message.fill("fixture: approval")
+    click(phone, "Send")
+    phone.get_by_text("echo Ran outside the sandbox", exact=True).wait_for()
+    phone.wait_for_function("() => window.alerts.length > 0")
+    assert phone.evaluate("window.alerts") == [["Wavefunction", "A task needs your approval."]]
+    click(phone, "Approve")
+    phone.get_by_text("the command ran after your approval", exact=False).wait_for()
+    print(
+        "Changed modes, attached a file and approved the sandbox request with a fresh passkey assertion.",
+        flush=True,
+    )
     click(phone, "Message Wavefunction")
     message.fill("fixture: question")
     click(phone, "Send")

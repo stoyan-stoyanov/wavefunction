@@ -565,11 +565,12 @@ class CodingWorkspace:
                         self.services.repository.delete_project_file(self.agent_id, file_id)
 
     @contextmanager
-    def capture_attachments(self, thread_id):
+    def capture_attachments(self, thread_id, files=None):
         # The removal route runs in a worker thread. Pin bytes atomically with the
         # membership read until start_run has persisted its references (or failed).
         with self.lock:
-            files = [] if without_draft.get() else self.attachments(thread_id)
+            if files is None:
+                files = [] if without_draft.get() else self.attachments(thread_id)
             ids = [file["id"] for file in files]
             self.pending_attachments.update(ids)
         try:
@@ -589,11 +590,20 @@ class CodingWorkspace:
             )
 
     def sent_files(self, thread):
-        """Files earlier messages sent, which stay readable for the rest of the conversation.
-
-        Image reads in the history are reloaded from these on later model calls.
-        """
+        """Files from earlier messages, including images reloaded on later model calls."""
         return self.services.repository.conversation_reference_files(self.agent_id, thread["conversation_id"])
+
+    def share_queued_files(self, conversation, active_id, files):
+        """Queued tasks already captured their files. Update both history and live tools."""
+        if not files:
+            return
+        repo = self.services.repository
+        for queued in repo.pending_conversation_runs(self.agent_id, conversation):
+            if queued["id"] != active_id:
+                repo.capture_run_files(queued["id"], files)
+                if live := self.services.runtime.active.get(queued["id"]):
+                    known = {row["id"] for row in live.reference_files}
+                    live.reference_files.extend(row for row in files if row["id"] not in known)
 
     async def send(
         self,
@@ -636,6 +646,7 @@ class CodingWorkspace:
         worktree_base=None,
         routine_report=None,
         source=None,
+        message_files=None,
     ):
         await self.checkpoints.recover(thread_id)
         if worktree:
@@ -655,8 +666,6 @@ class CodingWorkspace:
                 "Ask the parent chat to continue this helper, or fork it to start an independent chat."
             )
         display_text = display_text if display_text is not None else content or f"/{context.command}"
-        if mode is not None:
-            thread = {**thread, "mode": mode}
         if thread["archived"]:
             raise ValueError("Restore this conversation before sending a message.")
         await self.cleanup.restore(thread_id)
@@ -685,8 +694,7 @@ class CodingWorkspace:
             folder = captured_spec.get("working_directory")
         connectors = self.services.connectors
         if not active:
-            # Refresh unanswered connectors before a new task captures its tools.
-            # Running tasks keep their captured tools, so their messages go at once.
+            # Only new tasks need to discover tools. Steering keeps the captured set.
             unanswered = [
                 server
                 for server in connectors.servers()
@@ -716,7 +724,7 @@ class CodingWorkspace:
             **({"source": source} if source is not None else {}),
         }
         if active:
-            with self.capture_attachments(thread_id) as attachments:
+            with self.capture_attachments(thread_id, message_files) as attachments:
                 try:
                     deliver = (
                         self.services.runtime.steer
@@ -731,18 +739,7 @@ class CodingWorkspace:
                         reference_files=attachments,
                     )
                     self.release_attachments(thread_id, attachments)
-                    # Later follow-ups, even those just started, must also read these files.
-                    for queued in self.services.repository.pending_conversation_runs(
-                        self.agent_id, thread["conversation_id"]
-                    ):
-                        if attachments and queued["id"] != active["id"]:
-                            self.services.repository.capture_run_files(queued["id"], attachments)
-                            # A queued run's tools were built at admission; extend its live list too.
-                            if live := self.services.runtime.active.get(queued["id"]):
-                                known = {row["id"] for row in live.reference_files}
-                                live.reference_files.extend(
-                                    row for row in attachments if row["id"] not in known
-                                )
+                    self.share_queued_files(thread["conversation_id"], active["id"], attachments)
                     with self.db() as db:
                         db.execute(
                             "UPDATE coding_threads SET updated_at = ? WHERE id = ?", (now_iso(), thread_id)
@@ -778,7 +775,7 @@ class CodingWorkspace:
         )
         if active:
             spec = load_spec(captured_spec)
-        with self.capture_attachments(thread_id) as attachments:
+        with self.capture_attachments(thread_id, message_files) as attachments:
             new = {file["id"] for file in attachments}
             run = await self.services.runtime.start_run(
                 self.agent_id,

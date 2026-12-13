@@ -125,7 +125,7 @@ async def test_threads_isolate_context_folders_models_and_attachments(coding, tm
         await dispatch(services, device, {**chat, "thread": a["id"]})
     with pytest.raises(ValueError, match="View only"):
         await dispatch(services, device, {**chat, "op": "send", "text": "Edit", "run": second["id"]})
-    # Workspace-wide devices can continue any chat, without inheriting Full Access.
+    # The same chat captures the same tools and mode from either client.
     connected = {"all_chats": True, "control": True}
     await check_shared_files(services, a, b, first["id"], folders, png.getvalue())
     before = await dispatch(services, connected, chat)
@@ -140,29 +140,61 @@ async def test_threads_isolate_context_folders_models_and_attachments(coding, tm
         await dispatch(services, device, alerts)
     baseline = await dispatch(services, connected, alerts)
     assert not baseline["items"]
-    assert view["chat_only"] and not view["view_only"]
+    assert view["mode"] == "full" and not view["chat_only"] and not view["view_only"]
     message = {"op": "send", "thread": later["id"], "text": "Explain this", "scope": view["scope"]}
     with pytest.raises(ValueError, match="View only"):
         await dispatch(services, {**connected, "control": False}, message)
-    with pytest.raises(ValueError, match="unavailable"):
-        await dispatch(services, connected, {**message, "op": "changes"})
-    assert await dispatch(services, connected, message) == {"accepted": True}
+    from wavefunction.remote_control import ControlSession
+
+    session = ControlSession("https://remote.example.com")
+    route = {"thread": later["id"], "scope": view["scope"]}
+    draft = await client.post(
+        f"/api/coding/threads/{later['id']}/attachments", files={"file": ("draft.txt", b"Mac draft")}
+    )
+    upload = {**route, "op": "upload", "batch": "phone", "name": "phone.txt", "size": 3, "chunk": "YWJj"}
+    # The iOS Files picker can return arbitrary files. Refuse unsupported types on the first chunk.
+    refused = await dispatch(
+        services, connected, {**upload, "name": "video.mov", "size": 9000000}, session=session
+    )
+    assert "Unsupported file type" in refused["error"]
+    await dispatch(services, connected, upload, session=session)
+    with pytest.raises(ValueError, match="Missing upload"):
+        await dispatch(
+            services,
+            connected,
+            {**message, "batch": "phone", "thread": b["id"], "scope": before["scope"], "run": second["id"]},
+            session=session,
+        )
+    message["batch"] = "phone"
+    assert await dispatch(services, connected, message, session=session) == {"accepted": True}
     run = ws.runs(later["id"])[0]
     await services.runtime.wait(run["id"])
     saved = services.repository.get_run(run["id"])
-    assert saved["status"] == "completed" and saved["kind"] == "remote"
-    assert saved["input"]["folder_grants"] == [] and saved["input"]["local_read_only"]
-    assert saved["spec"]["working_directory"] is None and saved["spec"]["tools"] == []
+    assert saved["status"] == "completed" and saved["input"]["coding_context"]["source"] == "remote"
+    assert "folder_grants" not in saved["input"] and not saved["input"].get("local_read_only")
+    assert saved["spec"]["working_directory"] == str(folders[1])
+    assert saved["spec"]["tools"] == services.repository.get_run(second["id"])["spec"]["tools"]
+    assert {"computer_screenshot", "run_command", "web_search"} <= {
+        tool["name"] for tool in saved["spec"]["tools"]
+    }
+    assert [f["name"] for f in saved["input"]["initial_reference_files"]] == ["phone.txt"]
+    assert [f["id"] for f in ws.attachments(later["id"])] == [draft.json()["id"]]
     assert ws.thread(later["id"])["mode"] == "full"
     page = await dispatch(services, connected, {**alerts, "revision": baseline["cursor"]})
     assert page["items"] == [{"thread": later["id"], "kind": "run_completed"}]
     assert not (await dispatch(services, connected, {**alerts, "revision": page["cursor"]}))["items"]
     assert "Explain this" in str(await dispatch(services, connected, {**chat, "thread": later["id"]}))
-    # A stale send must never silently adopt another model or checkout.
-    changed = await client.patch(
-        f"/api/coding/threads/{b['id']}", json={"model": {"provider": "demo", "model": "another-demo"}}
+    # Model choices are resolved locally, never from phone-supplied provider settings.
+    services.repository.set_setting("enabled_models", ["demo::demo-reliable", "demo::another-demo"])
+    options = (await dispatch(services, connected, chat))["models"]
+    change = {**chat, "op": "configure", "run": second["id"], "scope": before["scope"]}
+    with pytest.raises((KeyError, ValueError)):
+        await dispatch(services, connected, {**change, "choice": "other-provider::arbitrary"})
+    await dispatch(
+        services, connected, {**change, "choice": next(row["id"] for row in options if not row["selected"])}
     )
-    assert changed.is_success
+    assert ws.thread(b["id"])["model"]["model"] == "another-demo"
+    # A stale send must never silently adopt another model or checkout.
     with pytest.raises(ValueError, match="Chat changed"):
         await dispatch(
             services,

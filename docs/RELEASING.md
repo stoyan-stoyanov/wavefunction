@@ -27,6 +27,8 @@ About the real-model check:
 - `--only web,documents` reruns just the named scenarios. `--max-requests` (default 120) stops the run after that many model requests.
 - If the release changes code for a particular provider, also run the check with that provider.
 
+For a release that changes Remote Control, follow the [deployment checks](#remote-control-deployments) before tagging and [test the signed app](#verify-remote-control-in-the-draft) before publishing.
+
 ## Release
 
 1. Choose the version (see [the changelog](#the-changelog)), set it everywhere it is recorded, then commit and merge it:
@@ -62,6 +64,15 @@ About the real-model check:
    A Linux failure leaves the Mac draft as it is. Re-run the failed jobs to retry it without rebuilding the Mac app, or publish without Linux files; installed AppImages then report that the update has no Linux download and stay on their version.
 4. Review the draft. Quit Wavefunction, open the draft's DMG and run the app from the disk image, so the installed copy stays on the previous version for step 5. Use it for a few minutes: send a message, attach a document, and check that **Settings › About** shows the new version. Quit it. Wait for `attach-linux` if you want the Linux files in the release: it replaces `latest.json`, so publishing before it finishes can leave the published release without one for a moment. Then publish it.
 5. Open your installed copy, still the previous version. Shortly after launch, it should offer the update in **Settings › About**, with this release's notes, and install it. No local check can cover this step.
+
+### Remote Control deployments
+
+The desktop tag starts the signed builds. The [web client and relay](REMOTE_CONTROL.md#production-and-preview) deploy independently from `main`.
+
+1. After merging, check the GitHub **Checks** run. Changes to the web client or relay run the browser and WebAssembly build, relay tests and dependency audit. The build checks that the Apple association includes the iOS app's team and bundle ID.
+2. For [web changes](../remote/ignore-build.sh), wait for Vercel’s `wavefunction-remote-production` deployment of the merged commit to serve `remote.wavefunction.si`. Vercel can skip unrelated commits. A changed iOS association file needs a web deployment.
+3. For changes under `relay/`, wait for the production [Render service](../render.yaml) to deploy after checks pass. Review Blueprint changes separately. Leave an unchanged relay running to preserve sessions. Keep the free preview relay separate.
+4. Before tagging, run `bash scripts/verify-remote-production.sh` and the [hosted Remote test](REMOTE_CONTROL.md#verify) with a temporary workspace. The **Release** workflow repeats the endpoint checks in a read-only job. If the client, relay or association check fails, pause publication, fix or roll back the affected deployment and rerun the failed job. A green endpoint check alone cannot confirm a physical iPhone can use its passkey.
 
 ### Verify Remote Control in the draft
 

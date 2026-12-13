@@ -658,3 +658,42 @@
 .remote-screen[inert] + .reconnect {
   z-index: 5;
 }
+
+.remote-dock select {
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  padding: 0;
+  border: 0;
+  min-height: 36px;
+}
+.remote-dock select:disabled {
+  appearance: none;
+  cursor: default;
+}
+.remote-dock select.model-selector {
+  min-width: 0;
+  max-width: 45%;
+}
+.remote-dock .composer-chip,
+.remote-dock .composer-toolbar .icon-button {
+  flex-shrink: 0;
+}
+.remote-screen .approval-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.remote-screen .approval-actions button:not(.primary) {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.remote-screen .approval-card pre {
+  font-size: 13px;
+  background: var(--muted);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

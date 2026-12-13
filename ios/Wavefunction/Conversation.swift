@@ -1,4 +1,8 @@
 import SwiftUI
+import UniformTypeIdentifiers
+#if os(iOS)
+import PhotosUI
+#endif
 
 struct Conversation: View {
     let remote: Remote
@@ -6,6 +10,13 @@ struct Conversation: View {
     @State private var transcript: Transcript?
     @State private var error: String?
     @State private var busy = false
+    @State private var uploads = [Remote.Upload]()
+    @State private var uploadProgress: Double?
+    @State private var chooseFiles = false
+    #if os(iOS)
+    @State private var choosePhoto = false
+    @State private var photo: PhotosPickerItem?
+    #endif
     @State private var showComposer = false
     @State private var showChanges = false
     @State private var following = true
@@ -85,8 +96,58 @@ struct Conversation: View {
                 catch { break }
             }
         }
+        .fileImporter(isPresented: $chooseFiles, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+            do {
+                let urls = try result.get()
+                let current = uploads
+                busy = true
+                Task {
+                    defer { busy = false }
+                    do { uploads = try await Task.detached { try Self.importFiles(urls, addingTo: current) }.value }
+                    catch { remote.notice = error.localizedDescription }
+                }
+            } catch { remote.notice = error.localizedDescription }
+        }
+        #if os(iOS)
+        .photosPicker(isPresented: $choosePhoto, selection: $photo, matching: .images)
+        .onChange(of: photo) {
+            guard let photo else { return }
+            busy = true
+            Task {
+                defer { self.photo = nil; busy = false }
+                do {
+                    guard let raw = try await photo.loadTransferable(type: Data.self),
+                          let bytes = await Task.detached(operation: { UIImage(data: raw)?.jpegData(compressionQuality: 0.94) }).value
+                    else { throw LinkError.invalid }
+                    guard uploads.count < 8, uploads.reduce(bytes.count, { $0 + $1.bytes.count }) <= 20 * 1024 * 1024
+                    else { throw LinkError.refused("Attach up to 8 files, 20 MB total.") }
+                    uploads.append(Remote.Upload(name: "Photo-\(uploads.count + 1).jpg", bytes: bytes))
+                } catch { remote.notice = error.localizedDescription }
+            }
+        }
+        #endif
         .onDisappear { fetchID = UUID() }
         .onChange(of: showComposer) { remote.interacted() }
+    }
+
+    nonisolated private static func importFiles(_ urls: [URL], addingTo files: [Remote.Upload]) throws -> [Remote.Upload] {
+        var result = files
+        var remaining = files.reduce(20 * 1024 * 1024, { $0 - $1.bytes.count })
+        let limit = LinkError.refused("Attach up to 8 files, 20 MB total.")
+        guard result.count + urls.count <= 8 else { throw limit }
+        for url in urls {
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            guard try handle.seekToEnd() <= remaining else { throw limit }
+            try handle.seek(toOffset: 0)
+            let bytes = try handle.read(upToCount: remaining + 1) ?? Data()
+            remaining -= bytes.count
+            guard remaining >= 0 else { throw limit }
+            result.append(Remote.Upload(name: url.lastPathComponent, bytes: bytes))
+        }
+        return result
     }
 
     private func timeline(_ data: Transcript) -> some View {
@@ -116,6 +177,11 @@ struct Conversation: View {
                                 .accessibilityHint(finding.severity)
                         }
                         .padding(14).background(.quaternary, in: .rect(cornerRadius: 16))
+                    }
+                    if data.allowed && data.remote {
+                        ForEach(data.approvals ?? []) { card in
+                            ApprovalCard(card: card, busy: busy) { act(.decide(card, $0), on: data) }
+                        }
                     }
                     if !data.questions.isEmpty {
                         Questions(data: data, busy: busy, touch: remote.interacted) { act(.answer($0), on: data) }
@@ -182,11 +248,24 @@ struct Conversation: View {
             HStack(alignment: .top, spacing: 8) {
                 TextField(data.canWrite && data.run != nil ? "Steer the current task…" : "Message Wavefunction",
                           text: draft, axis: .vertical)
-                    .lineLimit(2...7).textFieldStyle(.plain).focused($editing).padding(6)
+                    .lineLimit(2...7).textFieldStyle(.plain).focused($editing).padding(6).disabled(busy)
                 Button("Close message input", systemImage: "xmark") {
                     showComposer = false
                 }.buttonStyle(.plain).labelStyle(.iconOnly)
                     .frame(width: 34, height: 34).contentShape(Circle())
+            }
+            if let uploadProgress {
+                ProgressView(value: uploadProgress).accessibilityLabel("Uploading attachments")
+            }
+            ForEach(uploads) { file in
+                HStack {
+                    Image(systemName: "doc")
+                    Text(file.name).lineLimit(1)
+                    Spacer()
+                    Button("Remove " + file.name, systemImage: "xmark.circle.fill") {
+                        uploads.removeAll { $0.id == file.id }
+                    }.labelStyle(.iconOnly).disabled(busy)
+                }.font(.footnote).padding(.horizontal, 6)
             }
             if let reason = data.sendRestriction {
                 HStack {
@@ -195,12 +274,19 @@ struct Conversation: View {
                 }.font(.footnote).padding(.horizontal, 6)
             }
             HStack(spacing: 9) {
-                Group {
-                    Image(systemName: "cpu")
-                    Text(data.model ?? "Wavefunction").lineLimit(1)
-                    Text(data.chat_only == true ? "Chat" : data.mode == "plan" ? "Plan" : "Code")
-                }.foregroundStyle(.secondary)
-                Spacer()
+                ChatPickers(data: data) { act($0, on: data) }
+                    .disabled(busy || data.run != nil || data.models?.isEmpty != false)
+                Spacer(minLength: 0)
+                if data.models?.isEmpty == false {
+                    Menu {
+                        Button("Choose files", systemImage: "folder") { chooseFiles = true }
+                        #if os(iOS)
+                        Button("Choose photo", systemImage: "photo") { choosePhoto = true }
+                        #endif
+                    } label: {
+                        Image(systemName: "paperclip").frame(width: 32, height: 40)
+                    }.accessibilityLabel("Attach files").disabled(busy)
+                }
                 if data.canStop { stop(data) }
                 Button(data.run == nil ? "Send" : "Steer", systemImage: "arrow.up") {
                     act(.message(draft.wrappedValue), on: data)
@@ -274,10 +360,14 @@ struct Conversation: View {
         busy = true
         fetchID = UUID()
         Task {
-            defer { busy = false }
+            defer { uploadProgress = nil; busy = false }
             do {
-                let response = try await remote.request(command).verifiedReply()
-                guard response.accepted == true else { throw LinkError.invalid }
+                if case .message = action {
+                    try await remote.perform(command, files: uploads) { uploadProgress = $0 }
+                    uploads = []
+                } else {
+                    try await remote.perform(command)
+                }
                 if case .message(let text) = action, remote.drafts[chat.id] == text {
                     remote.drafts[chat.id] = nil
                     showComposer = false
@@ -287,12 +377,82 @@ struct Conversation: View {
                 await refresh()
             } catch {
                 if remote.phase == .connected {
+                    await refresh()
                     remote.notice = remote.reconnecting
                         ? "Connection interrupted. Check the chat before trying again."
                         : error.localizedDescription
                 }
             }
         }
+    }
+}
+
+private struct ChatPickers: View {
+    let data: Transcript
+    let act: (Transcript.Action) -> Void
+    var body: some View {
+        Menu {
+            ForEach(data.models ?? []) { model in
+                Button {
+                    act(.model(model.id))
+                } label: {
+                    if model.selected { Label(model.label, systemImage: "checkmark") }
+                    else { Text(model.label) }
+                    Text(model.provider)
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(data.model ?? "Wavefunction").lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2)
+            }
+        }.accessibilityLabel("Model, " + (data.model ?? "Wavefunction"))
+        Menu {
+            Button("Code", systemImage: "chevron.left.forwardslash.chevron.right") { act(.mode("auto")) }
+            Button("Plan", systemImage: "checklist") { act(.mode("plan")) }
+            Button("Full access", systemImage: "shield.slash") { act(.mode("full")) }
+        } label: {
+            HStack(spacing: 3) {
+                Text(data.mode == "full" ? "Full access" : data.mode == "plan" ? "Plan" : "Code")
+                Image(systemName: "chevron.down").font(.caption2)
+            }.fixedSize()
+        }.accessibilityHint("Change access mode")
+    }
+}
+
+private struct ApprovalCard: View {
+    let card: Transcript.Card
+    var items: [Transcript.Approval] { card.requests }
+    let busy: Bool
+    let decide: (Bool) -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if items.contains(where: { $0.kind == "irreversible" }) {
+                Text("This can’t be undone").bold().foregroundStyle(.red)
+            } else { Text("Approval required").bold() }
+            if let title = card.title { Text("Helper · " + title).foregroundStyle(.secondary) }
+            ForEach(items.indices, id: \.self) { index in
+                let item = items[index]
+                if let command = item.command {
+                    if let danger = item.danger { Text(danger) }
+                    if item.kind == "outside_sandbox" || item.outside_sandbox == true {
+                        Text("Runs outside the sandbox on your Mac.")
+                    }
+                    if let reason = item.reason { Text(reason).foregroundStyle(.secondary) }
+                    Text(verbatim: command).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.quaternary, in: .rect(cornerRadius: 10))
+                    if let folder = item.cwd { Text(verbatim: folder).foregroundStyle(.secondary).font(.caption) }
+                } else if let description = item.description { Text(verbatim: description) }
+            }
+            HStack {
+                Button("Approve") { decide(true) }.buttonStyle(.glassProminent)
+                Button("Decline") { decide(false) }.buttonStyle(.glass)
+                if busy { ProgressView() }
+            }.disabled(busy)
+        }
+        .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16).background(.quaternary, in: .rect(cornerRadius: 18))
     }
 }
 

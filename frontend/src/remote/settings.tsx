@@ -20,9 +20,16 @@ function applyTheme() {
 applyTheme();
 system.addEventListener("change", applyTheme);
 
-type Props = Pick<Session, "once" | "exit"> & { back: () => void };
+type Props = Pick<Session, "once" | "exit"> & {
+  back: () => void;
+  alerts: boolean;
+  setAlerts: (value: boolean) => void;
+};
 
-export function RemoteSettings({ back, once, exit }: Props) {
+export function RemoteSettings({ back, once, exit, alerts, setAlerts }: Props) {
+  const [permission, setPermission] = useState(() =>
+    "Notification" in window ? Notification.permission : "denied",
+  );
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
   useEffect(() => {
     const update = () => setDark(document.documentElement.classList.contains("dark"));
@@ -61,6 +68,35 @@ export function RemoteSettings({ back, once, exit }: Props) {
             </button>
           </div>
         </div>
+        {"Notification" in window && (
+          <>
+            <h2>Notifications</h2>
+            <label className="setting-row">
+              Approval requests
+              <input
+                type="checkbox"
+                checked={alerts}
+                onChange={async (event) => {
+                  if (!event.target.checked) {
+                    setAlerts(false);
+                    return;
+                  }
+                  const status =
+                    Notification.permission === "default"
+                      ? await Notification.requestPermission()
+                      : Notification.permission;
+                  setPermission(status);
+                  setAlerts(status === "granted");
+                }}
+              />
+            </label>
+            <p>
+              {permission === "denied"
+                ? "Allow notifications in your browser settings."
+                : "Alerts arrive while connected."}
+            </p>
+          </>
+        )}
         <h2>Connection</h2>
         <button className="setting-row disconnect" onClick={exit}>
           {once ? <LogOut size={17} /> : <Lock size={17} />}

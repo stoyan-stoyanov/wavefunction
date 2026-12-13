@@ -19,6 +19,8 @@ async def test_a_command_runs_outside_the_sandbox_once_approved_or_freely_in_a_c
     command that can't be undone still asks. The command never sees the app's own variables,
     which hold its API token."""
     from wavefunction import hands
+    from wavefunction.remote_actions import dispatch
+    from wavefunction.remote_control import ControlSession
     from wavefunction.runtime import RuntimeManager
 
     client, ws, services = coding
@@ -103,6 +105,38 @@ async def test_a_command_runs_outside_the_sandbox_once_approved_or_freely_in_a_c
         read,
         "Read a private file",
     )
+    # A phone can answer this desktop-started task only for the pause it actually saw.
+    connected = {"all_chats": True, "control": True}
+    session = ControlSession("https://remote.example.com")
+    chat = {"op": "chat", "thread": thread["id"]}
+    view = await dispatch(services, connected, chat)
+    # A desktop model selection applies to the next task. The current pause still belongs here.
+    changed = await client.patch(
+        f"/api/coding/threads/{thread['id']}", json={"model": {"provider": "demo", "model": "next-model"}}
+    )
+    assert changed.status_code == 200
+    refreshed = await dispatch(services, connected, chat)
+    assert refreshed["scope"] != view["scope"]
+    assert refreshed["approvals"] == view["approvals"]
+    view = refreshed
+    (shown,) = view["approvals"]
+    assert shown["requests"] == [request]
+    decision = {
+        **chat,
+        "op": "approve",
+        "scope": view["scope"],
+        "run": run["id"],
+        "target": shown["target"],
+        "sequence": shown["sequence"],
+    }
+    with pytest.raises(ValueError, match="Approval changed"):
+        await dispatch(services, connected, {**decision, "target": "unrelated-run"}, session=session)
+    assert (await dispatch(services, connected, decision, session=session))["challenge"]
+    with pytest.raises(ValueError, match="verification failed"):
+        await dispatch(services, connected, {**decision, "credential": {}}, session=session)
+    with pytest.raises(ValueError, match="Review the latest"):
+        await dispatch(services, connected, {**decision, "credential": {}}, session=session)
+    assert (await dispatch(services, connected, decision, session=session))["challenge"]
     # The target can become unrecoverable while an ordinary outside-sandbox card is
     # open. Approving that card must show the new warning before any execution.
     risk_changed = True
@@ -111,6 +145,10 @@ async def test_a_command_runs_outside_the_sandbox_once_approved_or_freely_in_a_c
     ).status_code == 202
     request = await card(run)
     assert (request["kind"], request["danger"]) == ("irreversible", danger)
+    with pytest.raises(ValueError, match="Approval changed"):
+        await dispatch(services, connected, {**decision, "credential": {}}, session=session)
+    with pytest.raises(ValueError, match="Approval changed"):
+        await dispatch(services, connected, {**decision, "op": "decline"}, session=session)
     assert outside_calls == []
     assert (
         await client.post(f"/api/runs/{run['id']}/approval", json={"decision": "approve"})
@@ -259,7 +297,20 @@ async def test_plan_withholds_mutating_tools_and_rejects_terminal(coding, tmp_pa
 
     # Loaded tools survive a follow-up without changing the existing schema prefix,
     # but they do not leak into another conversation using the same services.
-    follow_up = await ws.send(thread["id"], "Continue the plan")
+    from wavefunction.remote_actions import dispatch
+    from wavefunction.remote_control import ControlSession
+
+    device = {"all_chats": True, "control": True}
+    page = await dispatch(services, device, {"op": "chat", "thread": thread["id"]})
+    target = {"thread": thread["id"], "run": run["id"], "scope": page["scope"]}
+    session = ControlSession("https://remote.example.com")
+    elevate = {**target, "op": "configure", "mode": "auto"}
+    assert (await dispatch(services, device, elevate, session=session))["challenge"]
+    with pytest.raises(ValueError, match="Review the latest"):
+        await dispatch(services, device, {**elevate, "mode": "full", "credential": {}}, session=session)
+    assert ws.thread(thread["id"])["mode"] == "plan"
+    await dispatch(services, device, {**target, "op": "send", "text": "Continue the plan"})
+    follow_up = ws.runs(thread["id"])[-1]
     await services.runtime.wait(follow_up["id"])
     assert selected(follow_up["id"])[0] == offered[-1]
     other = await create(client, folder=str(folder), mode="plan")

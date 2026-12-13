@@ -5,29 +5,52 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from contextlib import suppress
+from contextlib import AsyncExitStack, suppress
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import notifications
-from .coding_workspace import CODING_PROMPT
+from .remote_control import ControlSession, model_choices, options
 from .remote_files import remote_git
 from .remote_media import Media
 from .repository import now_iso
 from .spec_common import ModelSpec
-from .spec_v2 import AgentSpecV2, ToolBinding
 
 
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    op: Literal["list", "chat", "changes", "diff", "send", "steer", "stop", "answer", "notifications", "file"]
+    op: Literal[
+        "list",
+        "chat",
+        "changes",
+        "diff",
+        "send",
+        "steer",
+        "stop",
+        "answer",
+        "notifications",
+        "file",
+        "approve",
+        "decline",
+        "configure",
+        "upload",
+    ]
+    mode: Literal["plan", "auto", "full"] | None = None
+    choice: str = Field(default="", max_length=64)
+    credential: dict | None = None
+    batch: str = Field(default="", max_length=64)
+    index: int = Field(default=0, ge=0, lt=8)
+    name: str = Field(default="", max_length=255)
+    size: int = Field(default=0, ge=0, le=20 * 1024 * 1024)
+    chunk: str = Field(default="", max_length=24576)
     rich: bool = False
     preview: bool = False
     file: str = Field(default="", max_length=64)
     thread: str = Field(default="", max_length=100)
     run: str | None = Field(default=None, max_length=100)
+    target: str = Field(default="", max_length=100)
     sequence: int = 0
     text: str = Field(default="", max_length=12000)
     answers: dict[str, str] = Field(default_factory=dict, max_length=30)
@@ -66,24 +89,20 @@ def capture(ws, thread_id: str) -> dict:
 
 def checked(ws, device: dict, thread_id: str) -> dict:
     if device.get("all_chats"):
-        try:
-            return capture(ws, thread_id)
-        except (ValueError, OSError):
-            # Keep the chat's history and model, never the desktop's tool permissions.
-            thread = ws.thread(thread_id)
-            image_folder = None
-            if thread["mode"] == "full" or thread["archived"]:
-                with suppress(ValueError, OSError):
-                    image_folder, _ = granted_folder(ws, thread)
-            return {
-                "conversation": thread["conversation_id"],
-                "mode": thread["mode"],
-                "project": thread["project_id"],
-                "model": ModelSpec.model_validate(thread["model"]).model_dump(mode="json"),
-                "folder": None,
-                "image_folder": image_folder,
-                "writable": False,
-            }
+        thread = ws.thread(thread_id)
+        folder, writable = None, False
+        with suppress(ValueError, OSError):
+            folder, writable = granted_folder(ws, thread)
+        return {
+            "conversation": thread["conversation_id"],
+            "mode": thread["mode"],
+            "project": thread["project_id"],
+            "model": ModelSpec.model_validate(thread["model"]).model_dump(mode="json"),
+            "folder": folder,
+            "checkout": ws.effective_folder(thread),
+            "writable": writable and thread["mode"] != "plan",
+            "independent": not (thread["archived"] or thread["parent_thread_id"]),
+        }
     # Older pairings remain limited to their original chats and folders.
     scope = device["chats"][thread_id]
     current = capture(ws, thread_id)
@@ -92,17 +111,14 @@ def checked(ws, device: dict, thread_id: str) -> dict:
     return current
 
 
-def grants_for(scope: dict) -> list[dict]:
-    return [{"path": scope["folder"], "writable": scope["writable"]}] if scope["folder"] else []
-
-
-def can_continue(run: dict, scope: dict) -> bool:
+def can_continue(run: dict, scope: dict, tid: str) -> bool:
     spec = run.get("spec") or {}
     return (
-        run["kind"] == "remote"
-        and spec.get("working_directory") == scope["folder"]
-        and spec.get("model") == scope["model"]
-        and run["input"].get("folder_grants") == grants_for(scope)
+        scope.get("independent", False)
+        and run["kind"] == "user"
+        and run["conversation_id"] == scope["conversation"]
+        and run["input"].get("desktop_copy") == tid
+        and spec.get("working_directory") == scope["checkout"]
     )
 
 
@@ -179,12 +195,49 @@ def notification_page(ws, after: str) -> dict:
     for event in events:
         if tid := threads.get(event["conversation_id"]):
             kind = event["event_type"]
-            items[tid] = {"thread": tid, "kind": kind if kind in notifications.FINISHED else "input"}
+            items[tid] = {
+                "thread": tid,
+                "kind": kind
+                if kind in notifications.FINISHED
+                else "approval"
+                if kind == "run_waiting_for_approval" or event.get("helper_approval")
+                else "input",
+            }
     return {"cursor": events[-1]["created_at"], "items": list(items.values())}
 
 
 def excerpt(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "\n… [See the rest on the desktop]"
+
+
+def approval_cards(ws, tid: str, running: str, summary: dict) -> list[dict]:
+    """One decision per pause, including each live helper's card in its owning chat."""
+    repo = ws.services.repository
+    with ws.db() as db:
+        children = db.execute(
+            "SELECT conversation_id,title FROM coding_threads WHERE parent_thread_id = ? AND parent_run_id = ?",
+            (tid, running),
+        ).fetchall()
+    owners = [(summary, None)]
+    if children:
+        states = repo.conversation_summaries(ws.agent_id, [row["conversation_id"] for row in children])
+        owners.extend((states[row["conversation_id"]], row["title"]) for row in children)
+    cards = []
+    for state, title in owners:
+        if state["status"] != "waiting_approval" or state["asks_questions"]:
+            continue
+        target = state["active_run_id"]
+        events = repo.list_run_events(target, limit=1, tail=True, event_types=("run_waiting_for_approval",))
+        if not events or events[0]["sequence"] != state["pause_sequence"]:
+            continue
+        payload = events[0]["payload"]
+        requests = payload["requests"]
+        if not requests or payload.get("count", len(requests)) != len(requests):
+            continue
+        cards.append(
+            {"target": target, "sequence": state["pause_sequence"], "title": title, "requests": requests}
+        )
+    return cards
 
 
 def transcript(
@@ -200,11 +253,13 @@ def transcript(
         if f["status"] == "open"
     ][-5:]
     versions = repo.recent_run_versions(owner, scope["conversation"], 6)
-    model = services.coding_workspace.thread(tid)["model"]
-    model_name = "Offline demo" if model["provider"] == "demo" else model["model"][:100]
+    model = scope["model"]
+    models = (
+        options(services.coding_workspace, scope["model"]) if control and scope.get("independent") else []
+    )
     key = scope_id(tid, scope)
     revision = hashlib.sha256(
-        json.dumps([tid, scope, summary, versions, findings, control, model_name, media is not None]).encode()
+        json.dumps([tid, scope, summary, versions, findings, control, models, media is not None]).encode()
     ).hexdigest()
     if media and media.scope != key:
         previous = ""
@@ -251,7 +306,13 @@ def transcript(
             ),
         )
         if running == row["id"]:
-            remote = row["kind"] == "remote" and can_continue(repo.get_run(running), scope)
+            task = repo.get_run(running)
+            remote = can_continue(task, scope, tid)
+            # The Mac can select the next model while this task still uses its captured one.
+            if remote and (captured := task["spec"].get("model")) and captured != model:
+                model = captured
+                if control:
+                    models = options(services.coding_workspace, model)
         titles = {}
         for event in events:
             payload = event["payload"]
@@ -302,13 +363,17 @@ def transcript(
         "scope": key,
         **screen,
         "control": control,
-        "view_only": False,
+        "view_only": not scope.get("independent", False),
+        "approvals": approval_cards(services.coding_workspace, tid, running, summary)
+        if running and remote and control
+        else [],
+        "models": models,
         "chat_only": not scope["folder"],
         "messages": messages[-16:],
         "run": running,
         "activity": repo.remote_activity(owner, running) if running and not compacting else [],
         "compacting": compacting,
-        "model": model_name,
+        "model": "Offline demo" if model["provider"] == "demo" else model["model"][:100],
         "status": summary["status"],
         "remote": remote,
         "latest": summary["last_run_id"],
@@ -319,44 +384,113 @@ def transcript(
     }
 
 
-async def start_task(services, tid: str, scope: dict, text: str) -> None:
-    # A remote run never inherits the desktop's connectors, command tools, drafts,
-    # previous helpers, or grants for unrelated folders. Rehydration uses this spec.
-    ws = services.coding_workspace
-    thread = ws.thread(tid)
-    folder = ws.checked_folder(scope["folder"]) if scope["folder"] else None
-    if folder != scope["folder"] or thread["conversation_id"] != scope["conversation"]:
-        raise ValueError("Chat changed")
-    write = scope["writable"]
-    ws.cleanup.touch(folder)
-    tools = ["read_file", "search_files", "find_files", "calculator"] if folder else []
-    if write:
-        tools += ["edit_file", "write_file"]
-    spec = AgentSpecV2(
-        name="Wavefunction",
-        description="Remote chat",
-        system_prompt=CODING_PROMPT + "\nConversation instructions:\n" + thread["instructions"],
-        model=ModelSpec.model_validate(thread["model"]),
-        working_directory=folder,
-        tools=[ToolBinding(name=name) for name in tools],
-    )
-    await services.runtime.start_run(
-        ws.agent_id,
-        text + "\n\n[Sent via Remote Control. Desktop-only actions still require local authorization.]",
-        display_text=text,
-        spec=spec,
-        kind="remote",
-        conversation_id=scope["conversation"],
-        desktop_copy=tid,
-        queue_if_busy=False,
-        local_read_only=not write,
-        folder_grants=grants_for(scope),
-    )
+def configure(ws, action: Action) -> None:
+    thread = ws.thread(action.thread)
+    if action.mode and not action.choice:
+        column, value = "mode", action.mode
+    elif action.choice and not action.mode:
+        current = ModelSpec.model_validate(thread["model"]).model_dump(mode="json")
+        model = model_choices(ws, current)[action.choice]
+        ws.services.models.validate_reasoning(ModelSpec.model_validate(model))
+        column, value = "model", json.dumps(model)
+    else:
+        raise ValueError("Choose one setting")
     with ws.db() as db:
-        db.execute("UPDATE coding_threads SET updated_at = ? WHERE id = ?", (now_iso(), tid))
+        db.execute(
+            f"UPDATE coding_threads SET {column} = ?, updated_at = ? WHERE id = ?",
+            (value, now_iso(), action.thread),
+        )
 
 
-async def dispatch(services, device: dict, request: dict[str, Any], media: Media | None = None) -> dict:
+async def message(services, device, action, scope, session):
+    ws = services.coding_workspace
+    files = []
+    async with AsyncExitStack() as stack:
+        if action.batch:
+            if session is None:
+                raise ValueError("Uploads unavailable")
+            files = await stack.enter_async_context(session.attachments(ws, action))
+        if not device["control"] or checked(ws, device, action.thread) != scope:
+            raise ValueError("Chat changed")
+        summary = services.repository.conversation_summary(ws.agent_id, scope["conversation"])
+        text = action.text.strip()
+        if not text:
+            raise ValueError("Empty message")
+        if action.op == "send":
+            if summary["active_run_id"] or action.run != summary["last_run_id"]:
+                raise ValueError("Chat changed")
+            # The chat lock is already held. Use the same tool discovery, grants and Plan policy as desktop.
+            await ws._send(action.thread, text, source="remote", message_files=files)
+        elif (
+            action.run
+            and action.run == summary["active_run_id"]
+            and can_continue(services.repository.get_run(action.run), scope, action.thread)
+        ):
+            await services.runtime.steer(
+                action.run,
+                text,
+                display_text=text,
+                coding_context={"source": "remote"},
+                reference_files=files,
+            )
+            ws.share_queued_files(scope["conversation"], action.run, files)
+        else:
+            raise ValueError("Task changed")
+
+
+async def control_chat(services, device, action, scope, session):
+    ws = services.coding_workspace
+    repo = services.repository
+    summary = repo.conversation_summary(ws.agent_id, scope["conversation"])
+    running = summary["active_run_id"]
+    if not scope.get("independent") or action.run != (running or summary["last_run_id"]):
+        raise ValueError("Chat changed")
+    if action.op == "upload" and session:
+        return session.append(action)
+    if action.op in ("send", "steer"):
+        await message(services, device, action, scope, session)
+    elif action.op == "configure" and not running:
+        ranks = {"plan": 0, "auto": 1, "full": 2}
+        if action.mode and ranks[action.mode] > ranks[scope["mode"]]:
+            if not session:
+                raise ValueError("Verification required")
+            if challenge := session.verify(device, action):
+                return challenge
+        configure(ws, action)
+    elif not running:
+        raise ValueError("Task changed")
+    elif action.op == "stop":
+        await services.runtime.cancel(running)
+    elif not can_continue(repo.get_run(running), scope, action.thread):
+        raise ValueError("Task changed")
+    elif action.op == "answer":
+        await services.runtime.answer_questions(running, action.answers, action.sequence, source="remote")
+    elif action.op in ("approve", "decline"):
+        cards = approval_cards(ws, action.thread, running, summary)
+        if not any(action.target == card["target"] and action.sequence == card["sequence"] for card in cards):
+            raise ValueError("Approval changed")
+        if action.op == "approve":
+            if not session:
+                raise ValueError("Verification required")
+            if challenge := session.verify(device, action):
+                return challenge
+        await services.runtime.resume(
+            action.target,
+            "approve" if action.op == "approve" else "reject",
+            expected_approval=action.sequence,
+        )
+    else:
+        raise ValueError("Invalid action")
+    return {"accepted": True}
+
+
+async def dispatch(
+    services,
+    device: dict,
+    request: dict[str, Any],
+    media: Media | None = None,
+    session: ControlSession | None = None,
+) -> dict:
     action = Action.model_validate(request)
     ws = services.coding_workspace
     tid = action.thread
@@ -418,30 +552,4 @@ async def dispatch(services, device: dict, request: dict[str, Any], media: Media
             raise ValueError("View only")
         if checked(ws, device, tid) != scope:
             raise ValueError("Chat changed")
-        repo = services.repository
-        summary = repo.conversation_summary(ws.agent_id, scope["conversation"])
-        running = summary["active_run_id"]
-        if action.op == "send":
-            if running or action.run != summary["last_run_id"] or not action.text.strip():
-                raise ValueError("Chat changed")
-            await start_task(services, tid, scope, action.text.strip())
-        elif not running or action.run != running:
-            raise ValueError("Task changed")
-        elif action.op == "stop":
-            if not scope["folder"] and not can_continue(repo.get_run(running), scope):
-                raise ValueError("Continue on the desktop")
-            await services.runtime.cancel(running)
-        elif not can_continue(repo.get_run(running), scope):
-            raise ValueError("Continue on the desktop")
-        elif action.op == "steer" and action.text.strip():
-            await services.runtime.steer(
-                running,
-                action.text.strip() + "\n\n[Sent via Remote Control.]",
-                display_text=action.text.strip(),
-                coding_context={"source": "remote"},
-            )
-        elif action.op == "answer":
-            await services.runtime.answer_questions(running, action.answers, action.sequence, source="remote")
-        else:
-            raise ValueError("Invalid action")
-    return {"accepted": True}
+        return await control_chat(services, device, action, scope, session)
