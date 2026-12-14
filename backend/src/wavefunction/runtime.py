@@ -31,7 +31,7 @@ from .connector_setup import connector_status
 from .execution_policy import COMPACT_KEY, LIMIT_MARK, _is_user_message
 from .folder_setup import REPOSITORY, picked_folder, record_folder, setup_status
 from .local_coding import REPOSITORY_FOLDERS_SETTING
-from .models import NESTED_USAGE, ModelGateway, describe_provider_error, message_usage
+from .models import NESTED_USAGE, ModelGateway, assistant_text, describe_provider_error, message_usage
 from .models import merge_usage as _merge_usage
 from .records import Run, RunEvent
 from .repository import Repository
@@ -204,49 +204,6 @@ def stream_finished(status: str) -> bool:
     handing the desktop back resumes it on the stream already open.
     """
     return status in TERMINAL_STATUSES or status == "waiting_approval"
-
-
-def _delta_text(message: Any) -> str:
-    """The streamable text in one message chunk, "" when it carries none.
-
-    Only the model node's assistant prose streams; tool chunks and tool-call argument deltas
-    have their own events and would render as noise.
-    """
-    if getattr(message, "type", "") not in ("ai", "AIMessageChunk"):
-        return ""
-    content = getattr(message, "content", "")
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "".join(
-            block.get("text", "")
-            for block in content
-            if isinstance(block, dict) and block.get("type") == "text"
-        )
-    return ""
-
-
-def assistant_text(message: Any) -> str:
-    """What one assistant message says, whatever shape the provider put it in.
-
-    The Responses API — which a ChatGPT sign-in always uses — puts assistant text in a list of
-    content blocks, not a string. Every place that read `.content` and checked `isinstance(str)`
-    therefore saw nothing on those models, and one of them then walked further back and recorded
-    a *tool result* as the agent's answer: an agent that replied "21 + 21 = 42." had its run
-    saved as "42".
-    """
-    if not isinstance(message, AIMessage):
-        return ""
-    content = getattr(message, "content", "")
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "".join(
-            block.get("text", "")
-            for block in content
-            if isinstance(block, dict) and block.get("type") == "text"
-        )
-    return ""
 
 
 @dataclass
@@ -924,10 +881,8 @@ class RuntimeManager:
 
         open_calls: dict[str, str] = {}
         seen_messages: set[str] = set()
-        # Assistant tokens stream to the UI as they arrive, in buffered pieces rather than one
-        # event per token — every event is a SQLite row, and a row per token would swamp the
-        # database for text the finished run stores anyway. The delta rows are deleted once the
-        # run settles; until then they are what a reconnecting client replays.
+        # Buffer streamed tokens into SQLite rows for reconnects until the run settles.
+        phases: dict[int, str] = {}
         delta_buffer = ""
         delta_message_id = None
         partial_after = 0
@@ -1037,6 +992,7 @@ class RuntimeManager:
                                 payload = {**payload, "run_usage": active.usage}
                             recorded = await emit(event, payload)
                             if event == "model_call_started":
+                                phases.clear()
                                 partial_after = recorded["sequence"]
                             elif event == "model_call_failed":
                                 await preserve_partial()
@@ -1062,7 +1018,7 @@ class RuntimeManager:
                         if message_id != delta_message_id:
                             await flush_deltas(force=True)
                             delta_message_id = message_id
-                        piece = _delta_text(message)
+                        piece = assistant_text(message, phases=phases)
                         if piece:
                             partial_pending = True
                             delta_buffer += piece
@@ -2022,7 +1978,9 @@ def _message_events(message: Any, open_calls: dict[str, str], agent_id: str = ""
     harness = limit_message(message) or (getattr(message, "response_metadata", None) or {}).get(
         "wavefunction_truncated"
     )
-    if (said := assistant_text(message)).strip() and not harness:
+    if not harness and (progress := assistant_text(message, commentary=True)).strip():
+        events.append({"type": "assistant_commentary", "node_id": None, "payload": {"text": progress}})
+    if not harness and (said := assistant_text(message)).strip():
         events.append(
             {
                 "type": "assistant_message",

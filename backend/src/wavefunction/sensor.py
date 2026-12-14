@@ -25,10 +25,9 @@ from langchain_core.runnables.utils import coro_with_context
 from .coding_access import FULL_ACCESS
 from .coding_context import without_draft
 from .models import SENSOR_TASK_MARKER as TASK_MARKER
-from .models import merge_usage, message_usage
+from .models import assistant_text, merge_usage, message_usage
 from .models import split_cache_prefix as split_cache_prefix
 from .repository import now_iso
-from .runtime import assistant_text
 from .spec_common import ModelSpec
 
 logger = logging.getLogger(__name__)

@@ -123,13 +123,8 @@ const components: Components = {
   th: ({ children, style }) => <th style={style}>{children}</th>,
   td: ({ children, style }) => <td style={style}>{children}</td>,
 };
-const wordFade: AnimateOptions = {
-  animation: "fadeIn",
-  duration: 180,
-  sep: "word",
-  stagger: 5,
-  maxBacklogMs: 100,
-};
+// Keep Streamdown's Markdown-aware word boundaries. RunReply owns the timing across updates.
+const words: AnimateOptions = { sep: "word", duration: 0, stagger: 0 };
 const linkSafety = { enabled: false };
 type HastNode = {
   type: string;
@@ -180,7 +175,7 @@ export const CodingMarkdown = memo(function CodingMarkdown({
       className="coding-markdown"
       components={components}
       isAnimating={streaming}
-      animated={streaming ? wordFade : false}
+      animated={streaming ? words : false}
       linkSafety={linkSafety}
       rehypePlugins={rehypePlugins}
       controls={controls}

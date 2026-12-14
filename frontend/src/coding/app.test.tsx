@@ -3,7 +3,13 @@ import { api } from "@/lib/api";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { codingApi, type TerminalSession } from "./api";
-import { makeOpenChat, makeProject, makeRun, type OpenChat as ThreadDetail } from "@/test/fixtures";
+import {
+  makeEvent,
+  makeOpenChat,
+  makeProject,
+  makeRun,
+  type OpenChat as ThreadDetail,
+} from "@/test/fixtures";
 import { CodingApp } from "./app";
 import { useCoding } from "./store";
 import type { Connections, RunEvent } from "@/lib/types";
@@ -1682,6 +1688,7 @@ it.each(["main chat", "subagent"])(
     publish();
     render(<CodingApp />);
     append("assistant_delta", "lc_run--tool-only", "\n\n");
+    append("assistant_commentary", "", "Checking the results.");
     append("assistant_delta", "lc_run--first", "\n");
     expect(screen.queryByRole("group", { name: "Assistant response" })).toBeNull();
     append("assistant_delta", "lc_run--first", "The checks");
@@ -1698,7 +1705,6 @@ it.each(["main chat", "subagent"])(
     expect(screen.getByRole("group", { name: "Assistant response" })).toBe(first);
     expect(first.querySelector("[data-sd-animate]")).toBeNull();
     expect(screen.queryByRole("button", { name: "Copy response" })).toBeNull();
-
     // A later model call may say exactly the same thing: it is still a new message.
     append("assistant_delta", "lc_run--another-tool", " \n\t");
     append("assistant_delta", "lc_run--second", "The checks pass.");
@@ -1962,22 +1968,8 @@ it("jumps to the visible end once and follows later layout changes without fight
   // Only scrolling by hand moments ago stops the follow: the clock tells the reader's scroll apart.
   let now = 1000;
   vi.spyOn(performance, "now").mockImplementation(() => now);
-  useCoding.setState({
-    details: {
-      [thread.id]: {
-        ...thread,
-        runs: [
-          {
-            id: "saved",
-            status: "completed",
-            input: { text: "Request" },
-            output: { text: "The final reply remains visible" },
-            events: [],
-          },
-        ] as unknown as ThreadDetail["runs"],
-      },
-    },
-  });
+  const saved = makeRun({ id: "saved", output: { text: "The final reply remains visible" } });
+  useCoding.setState({ details: { [thread.id]: { ...thread, runs: [saved] } } });
   const view = render(<CodingApp />);
   const viewport = view.container.querySelector<HTMLDivElement>(".conversation-scroll")!;
   Object.defineProperties(viewport, {
@@ -1998,6 +1990,34 @@ it("jumps to the visible end once and follows later layout changes without fight
   expect(scrollTo).toHaveBeenCalledOnce();
   viewport.scrollTop = 5400;
   fireEvent.scroll(viewport);
+  // A saved reply settling after opening must land at the bottom without a second animated scroll.
+  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+  Object.defineProperty(viewport, "scrollHeight", { value: 6020 });
+  act(() => resize([], {} as ResizeObserver));
+  expect(scrollTo).toHaveBeenLastCalledWith({ top: 5420, behavior: "instant" });
+  viewport.scrollTop = 5420;
+  // A live line moves over several frames. Scrolling up even a little cancels the follow.
+  const live = makeRun({ status: "running" });
+  const update = (run: typeof live) =>
+    act(() => useCoding.setState({ details: { [thread.id]: { ...thread, runs: [saved, run] } } }));
+  update(live);
+  update({
+    ...live,
+    events: [makeEvent({ event_type: "assistant_delta", payload: { text: "A new line" } })],
+  });
+  Object.defineProperty(viewport, "scrollHeight", { value: 6030 });
+  act(() => resize([], {} as ResizeObserver));
+  now += 32;
+  act(() => frame.mock.calls.at(-1)![0](now));
+  expect(viewport.scrollTop).toBeGreaterThan(5420);
+  expect(viewport.scrollTop).toBeLessThan(5430);
+  fireEvent.wheel(viewport, { deltaY: -10 });
+  viewport.scrollTop -= 10;
+  fireEvent.scroll(viewport);
+  expect(screen.getByRole("button", { name: "Scroll to latest" })).toBeVisible();
+  viewport.scrollTop = 5430;
+  fireEvent.scroll(viewport);
+  now += 1000;
   Object.defineProperty(viewport, "scrollHeight", { value: 6200 });
   act(() => resize([], {} as ResizeObserver));
   expect(scrollTo).toHaveBeenLastCalledWith({ top: 5600, behavior: "instant" });

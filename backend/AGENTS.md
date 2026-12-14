@@ -40,6 +40,8 @@ Find HTTP tests by route or name with `rg -l "/fork" tests/`.
 - Live connector checks (`npm run test:connectors:live`) are opt-in and never use real account mutations as fixtures.
 - `HTTPServer` hostname lookup can stall 35 s on macOS CI. `conftest.py` stubs `socket.getfqdn`, the OAuth callback skips it and test subprocesses use `socketserver`.
 - Match chat byte limits across Python and both Go scanners.
+- Page runs. Keep steer order.
+- Track phases by block index.
 - Remote uses `_send(source="remote", message_files=…)`. Keep legacy `folder_grants`.
 - Edit devices in place. Never persist guests.
 - Passkey prompts pause guest pings. Honor the challenge deadline.
