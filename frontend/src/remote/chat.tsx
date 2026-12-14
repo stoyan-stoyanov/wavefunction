@@ -21,6 +21,7 @@ import { Attachment, Computer, type ChatFile } from "./media";
 import type { Request, Thread } from "./workspace";
 
 type Message = {
+  id?: string;
   role: "user" | "assistant" | "stream" | "status" | "compaction" | "media";
   text: string;
   files?: ChatFile[];
@@ -29,6 +30,7 @@ type QuestionGroup = { id: string; questions: { id: string; title: string; optio
 type Transcript = {
   revision: string;
   scope: string;
+  older?: string | null;
   messages: Message[];
   screen?: ChatFile;
   screen_run?: string;
@@ -608,6 +610,7 @@ type ChatProps = {
   thread: Thread;
   control: boolean;
   media?: boolean;
+  history?: boolean;
   request: Request;
   back: () => void;
   revision: number;
@@ -667,7 +670,147 @@ function actionTarget(data: Transcript, thread: string) {
   return { thread, scope: data.scope, run: data.run || data.latest, sequence: data.sequence ?? 0 };
 }
 
-export function Chat({ thread, control, media, request, back, revision, drafts }: ChatProps) {
+type Source = {
+  scope: string;
+  thread: string;
+  request: Request;
+  originals: Map<string, Blob>;
+};
+
+function Messages({ messages, source }: { messages: Message[]; source: Source }) {
+  return messages.map((message, i) => (
+    <Fragment key={message.id ?? i}>
+      {message.role !== "media" && <Turn role={message.role} text={message.text} />}
+      {message.files?.map((file) => (
+        <Attachment
+          key={source.scope + "/" + file.id}
+          cache={source.originals}
+          file={file}
+          request={source.request}
+          thread={source.thread}
+          scope={source.scope}
+        />
+      ))}
+    </Fragment>
+  ));
+}
+
+type HistoryProps = {
+  source: Source;
+  media?: boolean;
+  viewport: React.RefObject<HTMLDivElement | null>;
+  compensate: (delta: number) => void;
+  live: Set<string | undefined>;
+  retry: string;
+};
+
+// Only keep a cursor and measured space outside the reading window. The same
+// observer prefetches on the way up and hydrates vacated pages on the way down.
+function HistoryPage({
+  before,
+  start,
+  discover,
+  source,
+  media,
+  viewport,
+  compensate,
+  live,
+  retry,
+}: HistoryProps & {
+  before: string;
+  start?: string;
+  discover: (before: string, older: string) => void;
+}) {
+  const slot = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  const [messages, setMessages] = useState<Message[]>();
+  const height = useRef(0);
+  const prepend = useRef(!start);
+  const { thread, scope, request } = source;
+  useEffect(() => {
+    const el = slot.current!;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries[entries.length - 1].isIntersecting;
+        setNear(visible);
+        if (!visible) {
+          el.style.height = el.getBoundingClientRect().height + "px";
+          setMessages(undefined);
+        }
+      },
+      { root: viewport.current, rootMargin: "1200px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [viewport]);
+
+  useEffect(() => {
+    if (!near || messages) return;
+    let disposed = false;
+    void request<Pick<Transcript, "messages" | "scope" | "older">>({
+      op: "chat",
+      thread,
+      scope,
+      before,
+      ...(media && { rich: true }),
+    }).then((page) => {
+      if (disposed || !page || page.scope !== scope) return;
+      // When the live boundary advances by one turn the new page can overlap
+      // the previous page. Stop at its cursor, or fill any remaining gap.
+      const index = start ? page.messages.findIndex((m) => m.id?.startsWith(start + ":")) : -1;
+      setMessages(index > 0 ? page.messages.slice(index) : page.messages);
+      if (index < 0 && page.older) discover(before, page.older);
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [before, start, near, messages, media, thread, scope, request, discover, retry]);
+
+  useLayoutEffect(() => {
+    if (!messages) return;
+    const el = slot.current!;
+    el.style.height = "";
+    function measure() {
+      const rect = el.getBoundingClientRect();
+      const old = height.current;
+      height.current = rect.height;
+      if ((!old && prepend.current) || rect.top + old <= viewport.current!.getBoundingClientRect().top + 1) {
+        compensate(rect.height - old);
+      }
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [messages, viewport, compensate]);
+
+  return (
+    <div ref={slot} className="history-page">
+      {messages && <Messages messages={messages.filter((m) => !live.has(m.id))} source={source} />}
+    </div>
+  );
+}
+
+function History({ before, ...props }: HistoryProps & { before: string }) {
+  const [cursors, setCursors] = useState([before]);
+  if (cursors.at(-1) !== before) {
+    const known = cursors.indexOf(before);
+    setCursors(known < 0 ? [...cursors, before] : cursors.slice(0, known + 1));
+  }
+  const discover = useCallback((cursor: string, older: string) => {
+    setCursors((current) => {
+      const index = current.indexOf(cursor);
+      if (index < 0 || current.includes(older)) return current;
+      return [...current.slice(0, index), older, ...current.slice(index)];
+    });
+  }, []);
+  return cursors.map((cursor, index) => (
+    <HistoryPage key={cursor} before={cursor} start={cursors[index - 1]} discover={discover} {...props} />
+  ));
+}
+
+export function Chat(props: ChatProps) {
+  const { thread, control, media, history, request, back, revision, drafts } = props;
   const [data, setData] = useState<Transcript>();
   const [files, setFiles] = useState<{ paths: string[]; total: number }>();
   const [sending, setSending] = useState(false);
@@ -676,7 +819,8 @@ export function Chat({ thread, control, media, request, back, revision, drafts }
   const [originals] = useState(() => new Map<string, Blob>());
   const version = useRef<string | undefined>(undefined);
   const polling = useRef(1300);
-  const { viewport, dock, followEnd, showJump, visible, handlers } = useChatScroll(!!files);
+  const { viewport, dock, followEnd, showJump, visible, handlers, compensate } = useChatScroll(!!files);
+  const source = data && { scope: data.scope, thread: thread.id, originals, request };
   const update = useCallback(async () => {
     setLoading(true);
     const next = await request<Transcript | { unchanged: true }>({
@@ -684,6 +828,7 @@ export function Chat({ thread, control, media, request, back, revision, drafts }
       thread: thread.id,
       revision: version.current,
       ...(media && { rich: true }),
+      ...(history && { before: "" }),
     });
     if (next && !("unchanged" in next)) {
       polling.current = next.run ? 1300 : 10000;
@@ -691,7 +836,7 @@ export function Chat({ thread, control, media, request, back, revision, drafts }
       setData(next);
     }
     setLoading(false);
-  }, [request, thread.id, media]);
+  }, [request, thread.id, media, history]);
   useEffect(() => {
     if (files || sending) return;
     let disposed = false;
@@ -760,21 +905,19 @@ export function Chat({ thread, control, media, request, back, revision, drafts }
       <div className="remote-scroll" ref={viewport} tabIndex={0} {...handlers}>
         <div className="coding-exchange">
           {!data && <TaskStatus status="Loading chat…" />}
-          {data?.messages.map((message, i) => (
-            <Fragment key={i}>
-              {message.role !== "media" && <Turn role={message.role} text={message.text} />}
-              {message.files?.map((file) => (
-                <Attachment
-                  key={data.scope + "/" + file.id}
-                  cache={originals}
-                  file={file}
-                  request={request}
-                  thread={thread.id}
-                  scope={data.scope}
-                />
-              ))}
-            </Fragment>
-          ))}
+          {data?.older && source && (
+            <History
+              key={data.scope}
+              before={data.older}
+              live={new Set(data.messages.map((m) => m.id))}
+              source={source}
+              media={media}
+              viewport={viewport}
+              compensate={compensate}
+              retry={revision + "/" + refresh}
+            />
+          )}
+          {data && source && <Messages messages={data.messages} source={source} />}
           {data && !data.messages.length && !data.run && <p className="empty-chat">No messages yet</p>}
           {data && <TaskDetails data={data} allowed={allowed} busy={sending || loading} act={act} />}
         </div>

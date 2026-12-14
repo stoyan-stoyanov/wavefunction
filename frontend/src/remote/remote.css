@@ -243,6 +243,10 @@
   margin: 0 auto;
   max-width: 700px;
 }
+.remote-chat .history-page {
+  display: flow-root;
+}
+.remote-screen .history-page > .agent-message,
 .remote-screen .coding-exchange > .agent-message {
   margin-bottom: 24px;
 }
