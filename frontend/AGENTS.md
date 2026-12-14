@@ -4,6 +4,8 @@ React, TypeScript (strict, no `any`), Vite, zustand and Tailwind. Read the root 
 
 The phone client (`src/remote`) shares `coding/chat-parts.tsx` with desktop. Keep pairing keys out of React and keep the chat mounted during one-time recovery. For remembered devices, unmount before passkey verification and restore only text drafts and the selected chat ID after the same pairing unlocks. Classify helper subtrees before applying archive and search filters.
 
+Remote history cursors mark whole turns. A new live page can overlap its predecessor, so trim at the shared cursor and keep existing page heights.
+
 Home Screen apps can have separate storage from Safari. Test pairing inside the installed app with the synthetic camera in `scripts/verify-remote.py`.
 
 ## Where things are (`src/`)
@@ -35,6 +37,7 @@ Home Screen apps can have separate storage from Safari. Test pairing inside the 
 - What differs on Linux comes from `lib/platform.ts`: `has` for features, `words` for "this Mac", "Finder" and ⌘ ([macOS and Linux](../docs/ARCHITECTURE.md#macos-and-linux)).
 - The Linux app has no menu bar (`has.systemMenu`), so `lib/linux-keys.ts` handles Ctrl+Q and F11. A test reaches the Linux desktop by stubbing `__TAURI_INTERNALS__` and `navigator.userAgent`; jsdom's lower-case "linux" doesn't count.
 - Give controls accessible names, so people and browser automation use the same controls.
+- Streamdown resets earlier words' CSS durations when the next delta arrives. Keep live fades independent of those updates and reveal the inline code background with its text.
 - Check portaled menus at the fixture’s default 115% zoom. Radix positions them in viewport pixels while the browser scales the document with CSS (see the device menu in `coding/settings-ui.css`).
 - A terminal starts at 80×24 and its screen resizes it only after the shell has printed its prompt, so input sent before that resize is echoed for the wrong width. Text the app types for the user waits for both (`TerminalScreen`).
 - The desktop webview's content policy (`src-tauri/tauri.conf.json`) reaches only the engine: show a web image or video through `codingApi.linkMedia`, which fetches public addresses only, as a blob URL.

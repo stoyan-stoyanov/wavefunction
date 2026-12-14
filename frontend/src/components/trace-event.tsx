@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 // Routine model calls, context budgets and streamed text appear only in the raw trace.
 const eventLabels: Record<string, string> = {
   run_started: "Run started",
+  assistant_commentary: "Progress update",
   model_call_failed: "Model attempt failed",
   model_retry: "Retrying the model",
   context_recovery: "Reducing context",
@@ -117,6 +118,8 @@ function TraceEvent({ event }: { event: RunEvent }) {
       </summary>
       {screenshot ? (
         <ScreenshotImage agentId={screenshot.agentId} file={screenshot.file} />
+      ) : event.event_type === "assistant_commentary" ? (
+        <p className="mb-2 whitespace-pre-wrap text-xs text-muted-foreground">{String(event.payload.text)}</p>
       ) : (
         <pre className="mb-2 max-h-44 overflow-auto border-l border-hairline pl-3 font-mono text-2xs leading-4 text-muted-foreground">
           {JSON.stringify(event.payload, null, 2)}

@@ -467,6 +467,17 @@ def check(browser, ui, token, folder):
     message.fill("fixture: transcript long")
     click(phone, "Send")
     phone.get_by_text("System 30: scrolling verification", exact=True).wait_for()
+    earlier = phone.get_by_text("fixture: question", exact=True)
+    assert not earlier.count()
+    recent = phone.get_by_text("fixture: sensor", exact=True)
+    previous_y = recent.evaluate("""el => {
+        el.closest(".remote-scroll").scrollTop = 0;
+        return el.getBoundingClientRect().top;
+    }""")
+    earlier.wait_for()
+    assert abs(recent.bounding_box()["y"] - previous_y) < 4
+    assert phone.get_by_text("Stop here for now", exact=False).count() == 1
+    phone.locator(".remote-scroll").evaluate("el => { el.scrollTop = el.scrollHeight; }")
     check_chat_scroll(phone)
     (folder / ".env.local").write_text("private synthetic marker")
     click(phone, "Changes")

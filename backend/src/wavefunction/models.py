@@ -160,6 +160,34 @@ def merge_usage(current: Any, added: Any) -> dict[str, Any]:
     )
 
 
+def assistant_text(message: Any, *, phases: dict[int, str] | None = None, commentary: bool = False) -> str:
+    """Project one model message or stream chunk without changing the provider's history.
+
+    Responses announces each phase on an empty text block. Subsequent deltas carry only
+    its index, so the caller keeps that mapping for exactly one model call. Other
+    providers may send plain strings or unlabelled text. Reasoning is never chat text.
+    """
+    if not isinstance(message, AIMessage):
+        return ""
+    if isinstance(message.content, str):
+        return "" if commentary else message.content
+    allowed = ("commentary",) if commentary else (None, "final_answer")
+    parts = []
+    for block in message.content:
+        if not isinstance(block, dict) or block.get("type") != "text":
+            continue
+        phase = block.get("phase")
+        index = block.get("index")
+        if phases is not None and isinstance(index, int):
+            if phase is not None:
+                phases[index] = phase
+            else:
+                phase = phases.get(index)
+        if phase in allowed:
+            parts.append(block.get("text", ""))
+    return "".join(parts)
+
+
 def report_usage(raw: Any) -> None:
     """Add what a call inside a tool spent to its run, the way the run's own calls are."""
     from .execution_policy import emit_policy

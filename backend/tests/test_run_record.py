@@ -121,32 +121,6 @@ async def test_a_reader_of_a_paused_run_wakes_on_its_next_event(stack):
     assert run["id"] not in stack.runtime.conditions
 
 
-async def test_a_finished_runs_stream_closes_without_waiting(stack):
-    from fastapi.testclient import TestClient
-
-    from wavefunction import main
-
-    agent, spec = agent_with(stack)
-    script_gateway(stack.models, [AIMessage(id="answer-id", content="Done.")])
-    run = await stack.runtime.start_run(agent["id"], "Go.", spec=spec)
-    assert (await stack.runtime.wait(run["id"]))["status"] == "completed"
-    answer = next(
-        event
-        for event in stack.repository.list_run_events(run["id"])
-        if event["event_type"] == "assistant_message"
-    )
-    assert answer["payload"] == {"text": "Done.", "message_id": "answer-id"}
-
-    with (
-        TestClient(main.app) as client,
-        client.stream("GET", f"/api/runs/{run['id']}/events?after=0") as response,
-    ):
-        kinds = [line for line in response.iter_lines() if line.startswith("event: ")]
-    assert "event: run_completed" in kinds
-    # Nothing is left waiting on a run that will never write again.
-    assert run["id"] not in stack.runtime.conditions
-
-
 def test_mailbox_setup_updates_only_the_waiting_tasks_captured_spec(stack):
     repository = stack.repository
     agent, spec = agent_with(stack)

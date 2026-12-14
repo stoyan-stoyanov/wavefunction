@@ -24,7 +24,7 @@ export type Thread = {
   parent_thread_id?: string;
   status?: string;
 };
-type Access = { control: boolean; media?: boolean };
+type Access = { control: boolean; media?: boolean; history?: boolean };
 type Listing = Access & { projects?: Omit<Project, "items">[]; chats: Thread[]; next?: number };
 export type Request = <T>(message: Record<string, unknown>) => Promise<T | undefined>;
 export type Resume = { current?: string; drafts: Map<string, string>; interrupted?: boolean };
@@ -78,7 +78,7 @@ function useProjects(request: Request, revision: number, visible: boolean, refre
         ? 4000
         : 25000;
       loaded.current = refresh;
-      setAccess({ control: data.control, media: data.media });
+      setAccess({ control: data.control, media: data.media, history: data.history });
       setProjects([...groups.values()]);
     }
     void tick();

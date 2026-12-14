@@ -18,6 +18,9 @@ from .remote_media import Media
 from .repository import now_iso
 from .spec_common import ModelSpec
 
+PAGE_RUNS = 3
+LEGACY_RUNS = 6
+
 
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -57,6 +60,7 @@ class Action(BaseModel):
     path: str = Field(default="", max_length=4096)
     revision: str = Field(default="", max_length=64)
     scope: str = Field(default="", max_length=64)
+    before: str | None = Field(default=None, max_length=100)
     offset: int = Field(default=0, ge=0, le=2**31 - 1)
 
 
@@ -240,11 +244,144 @@ def approval_cards(ws, tid: str, running: str, summary: dict) -> list[dict]:
     return cards
 
 
+def run_messages(repo, row: dict, pause: int | None, media: Media | None) -> tuple[list[dict], list]:
+    if row["kind"] == "compact":
+        if row["status"] in ("running", "queued"):
+            return [], []
+        state = "done" if row["status"] == "completed" else "failed"
+        return [{"role": "compaction", "text": state}], []
+    messages: list[dict] = []
+    questions = []
+    data = row["input"]
+    messages.append({"role": "user", "text": str(data.get("display_text") or data.get("text") or "")})
+    if media:
+        messages[-1]["_uploads"] = data.get("initial_reference_files", data.get("reference_files", []))
+    events = repo.list_run_events(
+        row["id"],
+        event_types=(
+            "steering_requested",
+            "assistant_message",
+            "assistant_delta",
+            "assistant_started",
+            "run_questions",
+            "questions_answered",
+            "summarization_finished",
+            "summarization_failed",
+        ),
+    )
+    titles = {}
+    # Match the desktop's run-transcript.ts. A steer can arrive between
+    # chunks, and the provider may change its temporary ID on completion.
+    replies: dict[str, dict] = {}
+    streaming = None
+    for event in events:
+        payload = event["payload"]
+        kind = event["event_type"]
+        if kind.startswith("summarization_"):
+            messages.append(
+                {"role": "compaction", "text": "done" if kind == "summarization_finished" else "failed"}
+            )
+            continue
+        if kind == "run_questions":
+            titles[event["sequence"]] = {
+                f"{group['id']}:{q['id']}": q["title"]
+                for group in payload["groups"]
+                for q in group["questions"]
+            }
+            if pause == event["sequence"]:
+                questions = payload["groups"]
+            continue
+        if kind == "questions_answered":
+            # Composer replies already have their own steering event.
+            if answers := payload.get("answers"):
+                labels = titles.get(payload["sequence"], {})
+                text = "\n\n".join(f"{labels.get(key, 'Answer')}\n{value}" for key, value in answers.items())
+                messages.append({"role": "user", "text": text})
+            continue
+        text = str(payload.get("display_text") or payload.get("text") or "")
+        if kind == "steering_requested":
+            messages.append({"role": "user", "text": text})
+            if media:
+                messages[-1]["_uploads"] = payload.get("reference_files", [])
+            continue
+        if not text and kind != "assistant_started":
+            continue
+        final = kind == "assistant_message"
+        identifier = payload.get("message_id")
+        reply = replies.get(identifier) if identifier else streaming
+        if reply is None:
+            reply = streaming if final else None
+        if reply is None:
+            reply = {"role": "stream", "parts": []}
+            messages.append(reply)
+        if identifier:
+            replies[identifier] = reply
+        if final:
+            reply.update(role="assistant", text=text)
+            reply.pop("parts", None)
+            if streaming is reply:
+                streaming = None
+            if payload.get("partial"):
+                replies = {k: v for k, v in replies.items() if v is not reply}
+        elif reply["role"] == "stream":
+            reply["parts"].append(text)
+            streaming = reply
+    for message in messages:
+        if message["role"] == "stream":
+            message["text"] = "".join(message.pop("parts"))
+    return [m for m in messages if m["role"] != "stream" or m["text"].strip()], questions
+
+
+def message_page(services, scope, media, before, running=None, pause=None):
+    repo = services.repository
+    owner = services.coding_workspace.agent_id
+    # Page by whole runs, never by token events or an offset from the moving tail.
+    page = repo.conversation_page(
+        owner,
+        scope["conversation"],
+        before=before or None,
+        limit=LEGACY_RUNS if before is None else PAGE_RUNS,
+        remote=before is not None,
+    )
+    messages = []
+    questions = []
+    for row in page["runs"]:
+        run = row["id"]
+        turns, pending = run_messages(repo, row, pause if run == running else None, media)
+        if run == running:
+            questions = pending
+        if media and row["kind"] != "compact":
+            media.decorate(services, scope, run, turns)
+        if row["kind"] != "compact" and row["status"] in ("failed", "cancelled"):
+            turns.append({"role": "status", "text": "Task " + row["status"]})
+        for index, turn in enumerate(turns):
+            turn["id"] = f"{run}:{index}"
+        messages.extend(turns)
+    if before is None:
+        return {"messages": messages[-16:]}, questions
+    return {"messages": messages, "older": page["older_cursor"]}, questions
+
+
 def transcript(
-    services, tid: str, scope: dict, previous: str, control: bool, media: Media | None = None
+    services,
+    tid: str,
+    scope: dict,
+    previous: str,
+    control: bool,
+    media: Media | None = None,
+    before: str | None = None,
 ) -> dict:
     repo = services.repository
     owner = services.coding_workspace.agent_id
+    key = scope_id(tid, scope)
+    if before:
+        older_media = Media() if media else None
+        if older_media:
+            older_media.begin(key)
+        page, _ = message_page(services, scope, older_media, before)
+        if media and older_media:
+            media.remember_history(older_media)
+        return {"scope": key, **page}
     summary = repo.conversation_summary(owner, scope["conversation"])
     running = summary["active_run_id"]
     findings = [
@@ -252,110 +389,38 @@ def transcript(
         for f in services.sensor.findings(tid)
         if f["status"] == "open"
     ][-5:]
-    versions = repo.recent_run_versions(owner, scope["conversation"], 6)
+    versions = repo.recent_run_versions(
+        owner, scope["conversation"], LEGACY_RUNS if before is None else PAGE_RUNS
+    )
     model = scope["model"]
     models = (
         options(services.coding_workspace, scope["model"]) if control and scope.get("independent") else []
     )
-    key = scope_id(tid, scope)
     revision = hashlib.sha256(
-        json.dumps([tid, scope, summary, versions, findings, control, models, media is not None]).encode()
+        json.dumps(
+            [tid, scope, summary, versions, findings, control, models, media is not None, before]
+        ).encode()
     ).hexdigest()
     if media and media.scope != key:
         previous = ""
     # A queued backlog can push the running task off the last page.
     if previous == revision and (not running or any(row[0] == running for row in versions)):
         return {"unchanged": True}
-    rows = repo.conversation_page(owner, scope["conversation"], limit=6)["runs"]
-    messages: list[dict] = []
     screen = {}
     if media:
         media.begin(key)
         screen = media.screen(services, scope["conversation"])
-    questions = []
-    remote = False
-    compacting = False
-    for row in rows:
-        if row["kind"] == "compact":
-            if row["id"] == running:
-                compacting = True
-            else:
-                messages.append(
-                    {"role": "compaction", "text": "done" if row["status"] == "completed" else "failed"}
-                )
-            continue
-        data = row["input"]
-        start = len(messages)
-        messages.append({"role": "user", "text": str(data.get("display_text") or data.get("text") or "")})
-        if media:
-            messages[-1]["_uploads"] = data.get("initial_reference_files", data.get("reference_files", []))
-        events = repo.list_run_events(
-            row["id"],
-            limit=60,
-            tail=True,
-            event_types=(
-                "steering_requested",
-                "assistant_message",
-                "assistant_delta",
-                "run_questions",
-                "questions_answered",
-                "summarization_finished",
-                "summarization_failed",
-            ),
-        )
-        if running == row["id"]:
-            task = repo.get_run(running)
-            remote = can_continue(task, scope, tid)
-            # The Mac can select the next model while this task still uses its captured one.
-            if remote and (captured := task["spec"].get("model")) and captured != model:
-                model = captured
-                if control:
-                    models = options(services.coding_workspace, model)
-        titles = {}
-        for event in events:
-            payload = event["payload"]
-            kind = event["event_type"]
-            if kind.startswith("summarization_"):
-                messages.append(
-                    {"role": "compaction", "text": "done" if kind == "summarization_finished" else "failed"}
-                )
-                continue
-            if kind == "run_questions":
-                titles[event["sequence"]] = {
-                    f"{group['id']}:{q['id']}": q["title"]
-                    for group in payload["groups"]
-                    for q in group["questions"]
-                }
-                if running == row["id"] and summary["pause_sequence"] == event["sequence"]:
-                    questions = payload["groups"]
-                continue
-            if kind == "questions_answered":
-                # Composer replies already have their own steering event.
-                if answers := payload.get("answers"):
-                    labels = titles.get(payload["sequence"], {})
-                    text = "\n\n".join(
-                        f"{labels.get(key, 'Answer')}\n{value}" for key, value in answers.items()
-                    )
-                    messages.append({"role": "user", "text": text})
-                continue
-            text = str(payload.get("display_text") or payload.get("text") or "")
-            if kind == "assistant_delta":
-                if messages[-1]["role"] != "stream":
-                    messages.append({"role": "stream", "text": ""})
-                messages[-1]["text"] += text
-            else:
-                if kind == "assistant_message" and messages[-1]["role"] == "stream":
-                    messages.pop()
-                role = "user" if kind == "steering_requested" else "assistant"
-                messages.append({"role": role, "text": text})
-                if media and role == "user":
-                    messages[-1]["_uploads"] = payload.get("reference_files", [])
-        if media:
-            turns = messages[start:]
-            media.decorate(services, scope, row["id"], turns)
-            messages[start:] = turns
-        if row["status"] in ("failed", "cancelled"):
-            messages.append({"role": "status", "text": "Task " + row["status"]})
+    page, questions = message_page(services, scope, media, before, running, summary["pause_sequence"])
+    remote = compacting = False
+    if running:
+        task = repo.get_run(running)
+        compacting = task["kind"] == "compact"
+        remote = can_continue(task, scope, tid)
+        # A running task keeps the model it started with.
+        if remote and (captured := task["spec"].get("model")) and captured != model:
+            model = captured
+            if control:
+                models = options(services.coding_workspace, model)
     return {
         "revision": revision,
         "scope": key,
@@ -367,7 +432,7 @@ def transcript(
         else [],
         "models": models,
         "chat_only": not scope["folder"],
-        "messages": messages[-16:],
+        **page,
         "run": running,
         "activity": repo.remote_activity(owner, running) if running and not compacting else [],
         "compacting": compacting,
@@ -499,6 +564,7 @@ async def dispatch(
             **listing(ws, device, action.offset),
             "control": device["control"],
             "media": media is not None,
+            "history": True,
         }
     if action.op == "notifications":
         if not device.get("all_chats"):
@@ -506,12 +572,21 @@ async def dispatch(
         return notification_page(ws, action.revision)
     scope = checked(ws, device, tid)
     if action.op == "chat":
-        if media and action.rich:
-            result = await asyncio.to_thread(transcript, services, tid, scope, action.revision, True, media)
-            if not device["control"] or checked(ws, device, tid) != scope:
-                raise ValueError("Chat changed")
-            return result
-        return transcript(services, tid, scope, action.revision, device["control"])
+        if action.before and action.scope != scope_id(tid, scope):
+            raise ValueError("Chat changed")
+        result = await asyncio.to_thread(
+            transcript,
+            services,
+            tid,
+            scope,
+            action.revision,
+            device["control"],
+            media if action.rich else None,
+            action.before,
+        )
+        if checked(ws, device, tid) != scope or (media and action.rich and not device["control"]):
+            raise ValueError("Chat changed")
+        return result
     if (device.get("all_chats") or action.scope) and action.scope != scope_id(tid, scope):
         raise ValueError("Chat changed")
     if action.op == "file":

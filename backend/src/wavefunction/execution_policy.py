@@ -40,7 +40,7 @@ from langgraph.config import get_config, get_stream_writer
 from langgraph.errors import GraphBubbleUp
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
-from .models import gateway_diagnostics, is_retryable_provider_error
+from .models import assistant_text, gateway_diagnostics, is_retryable_provider_error
 
 if TYPE_CHECKING:
     from langchain_anthropic import ChatAnthropic
@@ -156,15 +156,6 @@ def finish_reason(message: Any) -> str:
     ).lower()
 
 
-def _said(message: Any) -> str:
-    content = getattr(message, "content", "")
-    if isinstance(content, str):
-        return content
-    return "".join(
-        item.get("text", "") for item in content if isinstance(item, dict) and item.get("type") == "text"
-    )
-
-
 def closing_text(messages: list[Any]) -> str:
     """What the model said to end the current request, "" when it ended on nothing.
 
@@ -182,14 +173,15 @@ def closing_text(messages: list[Any]) -> str:
     spoken = [message for message in reversed(turn) if isinstance(message, AIMessage)]
     if not spoken or spoken[-1].tool_calls or spoken[-1].invalid_tool_calls:
         return ""
-    if _said(spoken[-1]).strip():
-        return _said(spoken[-1])
+    if (text := assistant_text(spoken[-1])).strip():
+        return text
     if len(spoken) < 2:
         return ""
     before = spoken[-2]
     answered = {message.tool_call_id for message in turn if isinstance(message, ToolMessage)}
     if before.tool_calls and all(call.get("id") in answered for call in before.tool_calls):
-        return _said(before) if _said(before).strip() else ""
+        text = assistant_text(before)
+        return text if text.strip() else ""
     return ""
 
 
@@ -1546,7 +1538,7 @@ def _drop_truncated_tool_calls(response: ModelResponse) -> ModelResponse:
         tool_calls = (getattr(message, "tool_calls", None) or []) + (
             getattr(message, "invalid_tool_calls", None) or []
         )
-        empty = not tool_calls and not _said(message).strip()
+        empty = not tool_calls and not assistant_text(message).strip()
         if isinstance(message, AIMessage) and (tool_calls or empty) and reason in TRUNCATED_REASONS:
             logger.warning("Replacing a length-truncated response with %d tool call(s)", len(tool_calls))
             emit_policy(

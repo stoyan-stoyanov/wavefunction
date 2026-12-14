@@ -20,7 +20,6 @@ import {
   useCallback,
   Suspense,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type ComponentType,
@@ -49,6 +48,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CodingMarkdown } from "./markdown";
 import { ChatFileLinks } from "./link-previews";
+import { useConversationScroll } from "./conversation-scroll";
 import { RunReply } from "./run-reply";
 import { GeneratedImages } from "./generated-images";
 import { RunChecklist } from "@/components/task-checklist";
@@ -653,6 +653,12 @@ function messageOrigin(run: CodingRun) {
     : undefined;
 }
 
+function taskStatus(status: CodingRun["status"], events: CodingRun["events"]) {
+  if (status === "queued") return "Queued";
+  if (status.startsWith("waiting")) return "Waiting for you";
+  return runActivity(events);
+}
+
 const RunMessage = memo(function RunMessage({
   run,
   threadId,
@@ -666,18 +672,14 @@ const RunMessage = memo(function RunMessage({
   const [trace, setTrace] = useState(false);
   const transcript = runTranscript(run);
   const lastMessage = [...transcript].reverse().find((item) => item.kind === "assistant");
+  const [openingReply] = useState(lastMessage?.id);
   const active = isActive(run.status);
   const events = run.events.filter((e) => e.event_type !== "assistant_delta");
   const activity = groupRunActivity(events);
   const applied = new Set(
     events.filter((event) => event.event_type === "steering_applied").map((event) => event.payload.event_id),
   );
-  const status =
-    run.status === "queued"
-      ? "Queued"
-      : run.status.startsWith("waiting")
-        ? "Waiting for you"
-        : runActivity(events);
+  const status = taskStatus(run.status, events);
   // Activity and usage on the left, actions on the right: under the last response, or at the
   // foot of a run that has none. Shown on hover; always on the newest response, and kept while
   // running, open, or focused.
@@ -801,9 +803,12 @@ const RunMessage = memo(function RunMessage({
         ) : (
           <AssistantMessage progress={active || item !== lastMessage} key={item.id}>
             {item.partial ? <p className="mb-2 text-xs text-muted-foreground">Interrupted response</p> : null}
-            <div className="coding-answer">
-              <RunReply turn={transcript} text={item.text} streaming={active && !item.complete} />
-            </div>
+            <RunReply
+              turn={transcript}
+              text={item.text}
+              streaming={active && !item.complete}
+              restored={item.id === openingReply}
+            />
             {item === lastMessage ? details : null}
           </AssistantMessage>
         ),
@@ -918,23 +923,13 @@ function Chat({
 }) {
   const detail = useCoding((s) => s.details[thread.id]);
   const pending = useCoding((s) => s.pending[thread.id]);
-  const scroll = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLDivElement>(null);
-  const composer = useRef<HTMLDivElement>(null);
-  const followBottom = useRef(true);
-  // When the reader last scrolled by hand. Only that stops following the conversation's end:
-  // layout changes move the view too (in WebKit a message briefly leaving clamps it upward).
-  const readerScrolled = useRef(0);
-  const reading = () => {
-    readerScrolled.current = performance.now();
-  };
-  const [atBottom, setAtBottom] = useState(true);
   // A file the chat linked, previewed beside the conversation.
   const [preview, setPreview] = useState<string | null>(null);
   const closePreview = useCallback(() => setPreview(null), []);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const runs = detail?.runs;
   const hasMessages = (runs?.length ?? 0) > 0 || Boolean(pending);
+  const { scroll, composer, content, atBottom, pause } = useConversationScroll(hasMessages, pending?.at);
   // The newest run that used the chat's desktop; its desktop stays up after it finishes.
   const desktopRun = [...(runs ?? [])]
     .reverse()
@@ -942,82 +937,11 @@ function Chat({
       (run) =>
         run.status === "waiting_computer" || run.events.some((event) => event.event_type === "screenshot"),
     );
-  useLayoutEffect(() => {
-    const dock = composer.current;
-    const viewport = scroll.current;
-    if (!dock || !viewport) return;
-    // Follow actual layout changes, including delayed Markdown and image layout.
-    // Reading older messages and a smooth jump must not trigger competing scrolls.
-    let height = -1;
-    const measure = () => {
-      // Resizing the window or sidebar fires this every frame; the transcript inherits the
-      // variable, so write it only when the composer's height actually changed.
-      if (dock.offsetHeight !== height) {
-        height = dock.offsetHeight;
-        // On the conversation, so the transcript and a file preview both stop above the composer.
-        dock.parentElement?.style.setProperty("--composer-height", `${height}px`);
-      }
-      if (followBottom.current)
-        viewport.scrollTo({
-          top: Math.max(0, viewport.scrollHeight - viewport.clientHeight),
-          behavior: "instant",
-        });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(dock);
-    observer.observe(viewport);
-    if (content.current) observer.observe(content.current);
-    // Scrolling keys reach the conversation without focusing it.
-    const keys = (event: KeyboardEvent) => {
-      if (
-        ["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(event.key) &&
-        !(event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable]"))
-      )
-        readerScrolled.current = performance.now();
-    };
-    window.addEventListener("keydown", keys);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("keydown", keys);
-    };
-  }, [hasMessages]);
-  // Sending asks to see the reply: follow the conversation's end again, wherever the reader was.
-  const sentAt = pending?.at;
-  useLayoutEffect(() => {
-    const viewport = scroll.current;
-    if (!sentAt || !viewport) return;
-    followBottom.current = true;
-    viewport.scrollTo({
-      top: Math.max(0, viewport.scrollHeight - viewport.clientHeight),
-      behavior: "instant",
-    });
-  }, [sentAt]);
   return (
     <div className="coding-chat-layout">
       <ChatFileLinks threadId={thread.id} open={setPreview}>
         <section className="coding-conversation">
-          <div
-            className="conversation-scroll"
-            ref={scroll}
-            onWheel={reading}
-            onTouchMove={reading}
-            onPointerDown={reading}
-            onScroll={() => {
-              const element = scroll.current;
-              if (!element) return;
-              const near = element.scrollHeight - element.scrollTop - element.clientHeight < 120;
-              // Wheel and trackpad momentum report every frame, so a short window is the reader's scroll.
-              if (performance.now() - readerScrolled.current < 250) followBottom.current = near;
-              else if (near) followBottom.current = true;
-              else if (followBottom.current)
-                element.scrollTo({
-                  top: Math.max(0, element.scrollHeight - element.clientHeight),
-                  behavior: "instant",
-                });
-              setAtBottom(followBottom.current);
-            }}
-          >
+          <div className="conversation-scroll" ref={scroll}>
             {hasMessages ? (
               <div className="conversation-content" ref={content}>
                 {detail?.older_cursor && (
@@ -1030,8 +954,7 @@ function Chat({
                       if (!viewport) return;
                       const height = viewport.scrollHeight;
                       const top = viewport.scrollTop;
-                      followBottom.current = false;
-                      setAtBottom(false);
+                      pause();
                       setLoadingOlder(true);
                       await useCoding.getState().loadOlder(thread.id);
                       setLoadingOlder(false);

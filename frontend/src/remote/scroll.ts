@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 export function useChatScroll(showingFiles: boolean) {
   const viewport = useRef<HTMLDivElement>(null);
@@ -10,6 +10,15 @@ export function useChatScroll(showingFiles: boolean) {
   const jumping = useRef(false);
   const [visible, setVisible] = useState(false);
   const [showJump, setShowJump] = useState(false);
+
+  // Only compensate for the measured page above the reader. A simultaneous
+  // stream update or dock resize at the bottom must not enter that delta.
+  const compensate = useCallback((delta: number) => {
+    const el = viewport.current;
+    if (!el || !delta) return;
+    el.scrollTop = follow.current ? el.scrollHeight : el.scrollTop + delta;
+    previous.current = el.scrollTop;
+  }, []);
 
   useLayoutEffect(() => {
     const el = viewport.current;
@@ -73,6 +82,7 @@ export function useChatScroll(showingFiles: boolean) {
     dock,
     visible,
     showJump,
+    compensate,
     followEnd() {
       const el = viewport.current;
       follow.current = true;

@@ -88,14 +88,27 @@ class Media:
         self.urls: dict[str, str] = {}
         self.transfer: tuple[str, bytes] | None = None
         self.frame = ""
+        self.earlier: Media | None = None
 
     def begin(self, scope: str) -> None:
         if self.scope != scope:
             self.transfer = None
+            self.earlier = None
         self.scope = scope
         self.paths.clear()
         self.urls.clear()
         self.frame = ""
+
+    def remember_history(self, page: Media) -> None:
+        # Deduplicate inside each page, not across requests for the same page.
+        # Keep older grants separate from live polls and Computer Use frames.
+        if page.scope != self.scope or page.frame:
+            raise ValueError("Chat changed")
+        if self.earlier:
+            page.paths = dict(list((self.earlier.paths | page.paths).items())[-64:])
+            page.urls = dict(list((self.earlier.urls | page.urls).items())[-8:])
+            page.transfer = self.earlier.transfer
+        self.earlier = page
 
     def screen(self, services, conversation: str) -> dict:
         owner = services.coding_workspace.agent_id
@@ -123,6 +136,8 @@ class Media:
         if key in self.urls:
             return await self.read_web(key, offset, preview)
         if key not in self.paths:
+            if self.earlier:
+                return await self.earlier.read(scope, key, offset, preview)
             raise ValueError("Unknown attachment")
         return await asyncio.to_thread(self.read_local, key, offset, preview)
 

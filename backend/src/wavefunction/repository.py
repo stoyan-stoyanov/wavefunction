@@ -618,8 +618,17 @@ class Repository:
             ]
 
     def conversation_page(
-        self, project_id: str, conversation_id: str, *, before: str | None = None, limit: int = 50
+        self,
+        project_id: str,
+        conversation_id: str,
+        *,
+        before: str | None = None,
+        limit: int = 50,
+        remote: bool = False,
     ) -> dict:
+        # Remote renders message events. Don't also hydrate a second copy of
+        # each finished answer from the task output.
+        fields = "id, status, kind, input_json" if remote else RUN_FIELDS
         with self._history(project_id) as connection:
             boundary = None
             if before:
@@ -630,7 +639,7 @@ class Repository:
                     raise KeyError("History cursor does not belong to this conversation.")
             rows = as_dicts(
                 connection.execute(
-                    f"SELECT rowid AS history_order, {RUN_FIELDS} FROM runs WHERE conversation_id = ? AND (? IS NULL OR rowid < ?) ORDER BY rowid DESC LIMIT ?",
+                    f"SELECT rowid AS history_order, {fields} FROM runs WHERE conversation_id = ? AND (? IS NULL OR rowid < ?) ORDER BY rowid DESC LIMIT ?",
                     (
                         conversation_id,
                         boundary[0] if boundary else None,
@@ -639,6 +648,20 @@ class Repository:
                     ),
                 )
             )
+            if remote:
+                # Always deliver the newest turn intact. Keep large earlier
+                # replies out of live polls until the reader asks for them.
+                remaining = 32 * 1024
+                for index, row in enumerate(rows[1:limit], 1):
+                    (size,) = connection.execute(
+                        "SELECT coalesce(sum(length(CAST(payload_json AS BLOB))), 0) FROM run_events "
+                        "WHERE run_id = ? AND event_type IN ('assistant_message','steering_requested','questions_answered')",
+                        (row["id"],),
+                    ).fetchone()
+                    remaining -= size + len(row["input_json"])
+                    if remaining < 0:
+                        limit = index
+                        break
             more = len(rows) > limit
             rows = rows[:limit]
             cursor = rows[-1]["id"] if more else None
@@ -647,7 +670,7 @@ class Repository:
                 # Many queued turns must never push the executing/paused owner off screen.
                 owners = as_dicts(
                     connection.execute(
-                        f"SELECT rowid AS history_order, {RUN_FIELDS} FROM runs WHERE conversation_id = ? AND status IN "
+                        f"SELECT rowid AS history_order, {fields} FROM runs WHERE conversation_id = ? AND status IN "
                         "('running', 'waiting_approval', 'waiting_connector', 'waiting_computer') ORDER BY rowid",
                         (conversation_id,),
                     )
@@ -841,12 +864,40 @@ class Repository:
         """Keep a compacted reply's position without retaining its token text twice."""
         project_id = self._run_owner(run_id)
         with self._lock, self._history(project_id) as connection:
-            connection.execute(
-                "UPDATE run_events SET event_type = 'assistant_started', "
-                "payload_json = json_object('message_id', json_extract(payload_json, '$.message_id')) "
-                "WHERE run_id = ? AND id = ? AND event_type = 'assistant_delta'",
-                (run_id, event_id),
-            )
+            self._mark_start(connection, run_id, event_id)
+
+    @staticmethod
+    def _mark_start(connection, run_id, event_id):
+        connection.execute(
+            "UPDATE run_events SET event_type = 'assistant_started', "
+            "payload_json = json_object('message_id', json_extract(payload_json, '$.message_id')) "
+            "WHERE run_id = ? AND id = ? AND event_type = 'assistant_delta'",
+            (run_id, event_id),
+        )
+
+    def _keep_steered_replies(self, connection, run_id):
+        # If a follow-up arrived mid-reply, the final event is *after* it.
+        # Preserve the first chunk's position, just as for interrupted replies.
+        if not connection.execute(
+            "SELECT 1 FROM run_events WHERE run_id = ? AND event_type = 'steering_requested' LIMIT 1",
+            (run_id,),
+        ).fetchone():
+            return
+        first, steered = None, False
+        for event_id, kind in connection.execute(
+            "SELECT id, event_type FROM run_events WHERE run_id = ? AND event_type IN "
+            "('model_call_started','assistant_started','assistant_delta','steering_requested',"
+            "'assistant_message') ORDER BY sequence",
+            (run_id,),
+        ):
+            if kind in ("assistant_delta", "assistant_started"):
+                first = first or event_id
+            elif kind == "steering_requested":
+                steered = bool(first)
+            else:
+                if kind == "assistant_message" and first and steered:
+                    self._mark_start(connection, run_id, first)
+                first, steered = None, False
 
     def delete_run_events(self, run_id: str, event_type: str) -> None:
         """Remove one kind of event from a run's trace.
@@ -857,6 +908,8 @@ class Repository:
         """
         project_id = self._run_owner(run_id)
         with self._lock, self._history(project_id) as connection:
+            if event_type == "assistant_delta":
+                self._keep_steered_replies(connection, run_id)
             connection.execute(
                 "DELETE FROM run_events WHERE run_id = ? AND event_type = ?", (run_id, event_type)
             )

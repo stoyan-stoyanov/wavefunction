@@ -477,6 +477,8 @@ async def test_accepted_attachment_survives_removal_restart_and_fork_until_histo
 async def test_history_pages_migrate_populated_data_keep_active_owner_and_reject_foreign_cursors(
     coding, monkeypatch
 ):
+    from wavefunction.remote_actions import dispatch
+
     client, ws, services = coding
     thread, other = await create(client), await create(client)
     repo = services.repository
@@ -487,6 +489,30 @@ async def test_history_pages_migrate_populated_data_keep_active_owner_and_reject
         repo.add_run_event(run["id"], "text_delta", {"text": f"Event {index}"})
         runs.append(run["id"])
     foreign = repo.create_run(ws.agent_id, {"text": "Other chat"}, other["conversation_id"], spec=None)
+    # The live reply stays in its original place across a follow-up, even after
+    # more chunks arrive than fit in the old event window.
+    device = {"all_chats": True, "control": True}
+    query = {"op": "chat", "thread": thread["id"]}
+    pieces = [f"Paragraph {i} 🌊\n\n" for i in range(85)]
+    for i, piece in enumerate(pieces):
+        if i == 70:
+            repo.add_run_event(runs[-1], "steering_requested", {"text": "Follow-up"})
+        repo.add_run_event(runs[-1], "assistant_delta", {"message_id": "temp", "text": piece})
+    live = await dispatch(services, device, query)
+    assert [m["text"] for m in live["messages"][-3:]] == ["Turn 62", "".join(pieces), "Follow-up"]
+    repo.add_run_event(runs[-1], "assistant_message", {"message_id": "final", "text": "Final"})
+    repo.add_run_event(runs[-1], "assistant_delta", {"message_id": "next", "text": "More"})
+    page = await dispatch(services, device, {**query, "before": ""})
+    assert [m["text"] for m in page["messages"][-4:]] == ["Turn 62", "Final", "Follow-up", "More"]
+    assert page["messages"][-3]["id"] == live["messages"][-2]["id"]
+    assert page["older"] == runs[-3]
+    previous = {**query, "scope": page["scope"], "before": page["older"]}
+    batch = await dispatch(services, device, previous)
+    assert [m["text"] for m in batch["messages"]] == ["Turn 57", "Turn 58", "Turn 59"]
+    with pytest.raises(KeyError):
+        await dispatch(services, device, {**previous, "before": foreign["id"]})
+    with pytest.raises(ValueError):
+        await dispatch(services, device, {**previous, "scope": "wrong"})
     # Upgrade an already populated package, as an existing installation would.
     package = repo.package(ws.agent_id)
     with package.connect() as db:
@@ -495,7 +521,11 @@ async def test_history_pages_migrate_populated_data_keep_active_owner_and_reject
     base = f"/api/coding/threads/{thread['id']}"
     latest = (await client.get(base)).json()
     assert [run["id"] for run in latest["runs"]] == [runs[0], *runs[13:]]
-    assert all(len(run["events"]) == 1 for run in latest["runs"])
+    assert all(len(run["events"]) == 1 for run in latest["runs"][:-1])
+    assert len(latest["runs"][-1]["events"]) == len(pieces) + 4
+    repo.delete_run_events(runs[-1], "assistant_delta")
+    settled = await dispatch(services, device, query)
+    assert [m["text"] for m in settled["messages"][-3:]] == ["Turn 62", "Final", "Follow-up"]
     assert latest["older_cursor"] == runs[13]
     older = (await client.get(base + "/history", params={"before": latest["older_cursor"]})).json()
     assert [run["id"] for run in older["runs"]] == runs[:13]
@@ -514,6 +544,7 @@ async def test_history_pages_migrate_populated_data_keep_active_owner_and_reject
     assert "idx_runs_conversation" in str([tuple(row) for row in plan])
     # New messages do not shift the cursor into duplicates or skip older messages.
     repo.create_run(ws.agent_id, {"text": "Arrived later"}, thread["conversation_id"], spec=None)
+    assert await dispatch(services, device, previous) == batch
     assert (await client.get(base + "/history", params={"before": latest["older_cursor"]})).json() == older
     # A cancelled follow-up finishes before its older owner. Completion indicators
     # must advance when the owner subsequently finishes, regardless of message order.
@@ -625,6 +656,21 @@ async def check_shared_files(services, a, b, run_id, folders, png):
     assert await fetch(file=offered["private.txt"]["id"]) == b"Only thread one knows this"
     assert await fetch(file=offered["shot.png"]["id"], preview=True) != png
     assert await fetch(offset=CHUNK) == original[CHUNK : CHUNK * 2]
+    # A large prior turn should travel once, on demand. Its files must still
+    # work after a live poll, reopening the page and fetching the current screen.
+    large = "Map 🌊\n" * 12000
+    repo.add_run_event(run_id, "assistant_message", {"text": large})
+    recent = repo.create_run(owner, {"text": "Continue"}, a["conversation_id"], spec=None)
+    repo.update_run(recent["id"], status="completed")
+    latest = await dispatch(services, device, {**thread, "before": ""}, media)
+    assert [m["text"] for m in latest["messages"]] == ["Continue"]
+    older = {**thread, "scope": latest["scope"], "before": latest["older"]}
+    for _ in range(2):
+        previous = await dispatch(services, device, older, media)
+        assert large in [m["text"] for m in previous["messages"]]
+        assert any(f["id"] == request["file"] for m in previous["messages"] for f in m.get("files", []))
+        await dispatch(services, device, {**thread, "before": ""}, media)
+        assert await fetch(offset=CHUNK) == original[CHUNK : CHUNK * 2]
     with pytest.raises(ValueError):
         await fetch(file="marker.txt")
     with pytest.raises(ValueError):

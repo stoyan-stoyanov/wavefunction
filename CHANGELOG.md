@@ -4,6 +4,18 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-14
+
+### Changed
+
+- Scroll through long conversations in [Remote Control](https://remote.wavefunction.si). Earlier messages load automatically as you scroll up, and the full conversation stays on your computer. ([#116](https://github.com/stoyan-stoyanov/wavefunction/pull/116))
+
+### Fixed
+
+- Desktop replies appear more smoothly when words arrive in bursts. Inline code appears with its text, and reopening a chat no longer replays the reply or animates the scroll to the bottom. ([#116](https://github.com/stoyan-stoyanov/wavefunction/pull/116))
+- Progress updates labeled by the model now appear under **View activity**, keeping them out of new replies and copied answers. ([#116](https://github.com/stoyan-stoyanov/wavefunction/pull/116))
+- When you send a follow-up while the agent is working, Remote keeps the conversation in order as the reply streams. ([#116](https://github.com/stoyan-stoyanov/wavefunction/pull/116))
+
 ## 0.11.0 - 2026-12-13
 
 ### Changed
