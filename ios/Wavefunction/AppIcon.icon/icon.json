@@ -1,0 +1,24 @@
+{
+  "fill" : {
+    "solid" : "srgb:0.94902,0.93725,0.91373,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name" : "Wavefunction.png",
+          "name" : "Wavefunction"
+        }
+      ],
+      "name" : "Wavefunction",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [ "iOS" ]
+  }
+}

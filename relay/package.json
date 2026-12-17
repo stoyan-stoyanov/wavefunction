@@ -1,0 +1,16 @@
+{
+  "name": "wavefunction-relay",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test server.test.mjs"
+  },
+  "dependencies": {
+    "ws": "8.23.2"
+  }
+}

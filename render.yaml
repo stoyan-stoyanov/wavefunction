@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: wavefunction-relay-production
+    runtime: node
+    region: oregon
+    plan: starter
+    numInstances: 1
+    rootDir: relay
+    autoDeployTrigger: checksPass
+    buildCommand: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+    startCommand: npm start
+    healthCheckPath: /health
+    domains:
+      - relay.wavefunction.si
+    envVars:
+      - key: REMOTE_ORIGIN
+        value: https://remote.wavefunction.si
+      - key: NODE_VERSION
+        value: "24"

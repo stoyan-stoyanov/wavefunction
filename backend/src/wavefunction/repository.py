@@ -511,19 +511,26 @@ class Repository:
             )
 
     def task_endings(
-        self, project_id: str, after: str, event_types: tuple[str, ...], limit: int
+        self, project_id: str, after: str, event_types: tuple[str, ...], limit: int, *, remote: bool = False
     ) -> list[dict]:
         """Events since `after` that end or pause a user's own task, oldest first: not a helper's
         or a compaction's. Only the opening of a reply or error is read."""
         placeholders = ",".join("?" for _ in event_types)
+        kinds = "('user', 'remote')" if remote else "('user')"
+        preview = (
+            ", CASE WHEN e.event_type = 'helper_waiting' THEN json_extract(e.payload_json, '$.pause.event_type') = 'run_waiting_for_approval' END AS helper_approval"
+            if remote
+            else (
+                ", substr(json_extract(e.payload_json, '$.text'), 1, 400) AS text, "
+                "substr(json_extract(e.payload_json, '$.message'), 1, 400) AS message"
+            )
+        )
         with self._history(project_id) as connection:
             return as_dicts(
                 connection.execute(
-                    "SELECT e.id, e.event_type, e.created_at, r.conversation_id, "
-                    "substr(json_extract(e.payload_json, '$.text'), 1, 400) AS text, "
-                    "substr(json_extract(e.payload_json, '$.message'), 1, 400) AS message "
+                    f"SELECT e.id, e.event_type, e.created_at, r.conversation_id{preview} "
                     f"FROM run_events e JOIN runs r ON r.id = e.run_id WHERE e.event_type IN ({placeholders}) "
-                    "AND e.created_at > ? AND r.kind = 'user' AND r.parent_run_id IS NULL "
+                    f"AND e.created_at > ? AND r.kind IN {kinds} AND r.parent_run_id IS NULL "
                     "ORDER BY e.created_at LIMIT ?",
                     (*event_types, after, limit),
                 )
@@ -555,9 +562,73 @@ class Repository:
                 totals[parent] = merge_usage(totals.get(parent), json.loads(usage or "{}"))
         return totals
 
+    def remote_screen(self, project_id: str, conversation_id: str) -> tuple[str, str] | None:
+        """The dock outlives the message page. Only an agent screenshot can update it."""
+        with self._history(project_id) as db:
+            row = db.execute(
+                "SELECT r.id, json_extract(e.payload_json, '$.file') FROM runs r "
+                "JOIN run_events e ON e.run_id = r.id WHERE r.conversation_id = ? "
+                "AND e.event_type = 'screenshot' ORDER BY r.rowid DESC, e.sequence DESC LIMIT 1",
+                (conversation_id,),
+            ).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def remote_outputs(self, project_id: str, run_id: str) -> tuple[str | None, list]:
+        """Project only the run folder and image tool results."""
+        with self._history(project_id) as db:
+            (folder,) = db.execute(
+                "SELECT json_extract(spec_json,'$.working_directory') FROM runs WHERE id = ?", (run_id,)
+            ).fetchone()
+            images = db.execute(
+                "SELECT json_extract(payload_json,'$.result') FROM run_events WHERE run_id = ? "
+                "AND event_type = 'tool_completed' AND (node_id IN ('generate_image','edit_image') "
+                "OR json_extract(payload_json, '$.tool') IN ('generate_image','edit_image')) "
+                "ORDER BY sequence DESC LIMIT 8",
+                (run_id,),
+            ).fetchall()
+        return folder, [row[0] for row in reversed(images)]
+
+    def remote_activity(self, project_id: str, run_id: str) -> list[dict]:
+        """Just the live status transitions. Never send tool inputs, results or reasoning."""
+        with self._history(project_id) as connection:
+            rows = connection.execute(
+                "SELECT event_type, substr(json_extract(payload_json, '$.id'), 1, 128), "
+                "substr(json_extract(payload_json, '$.tool'), 1, 64) FROM run_events "
+                "WHERE run_id = ? AND event_type IN ('model_call_started','model_retry','tool_started',"
+                "'tool_completed','tool_failed','summarization_started','summarization_finished',"
+                "'summarization_failed') ORDER BY sequence DESC LIMIT 48",
+                (run_id,),
+            ).fetchall()
+        return [
+            {"event_type": kind, "payload": {"id": call_id, "tool": tool} if kind.startswith("tool_") else {}}
+            for kind, call_id, tool in reversed(rows)
+        ]
+
+    def recent_run_versions(self, project_id: str, conversation_id: str, limit: int) -> list[tuple]:
+        """Identify changes to recent turns without decoding the task specs or event payloads."""
+        with self._history(project_id) as connection:
+            return [
+                tuple(row)
+                for row in connection.execute(
+                    "SELECT id, status, (SELECT id FROM run_events WHERE run_id = runs.id "
+                    "ORDER BY sequence DESC LIMIT 1) FROM runs WHERE conversation_id = ? "
+                    "ORDER BY rowid DESC LIMIT ?",
+                    (conversation_id, limit),
+                )
+            ]
+
     def conversation_page(
-        self, project_id: str, conversation_id: str, *, before: str | None = None, limit: int = 50
+        self,
+        project_id: str,
+        conversation_id: str,
+        *,
+        before: str | None = None,
+        limit: int = 50,
+        remote: bool = False,
     ) -> dict:
+        # Remote renders message events. Don't also hydrate a second copy of
+        # each finished answer from the task output.
+        fields = "id, status, kind, input_json" if remote else RUN_FIELDS
         with self._history(project_id) as connection:
             boundary = None
             if before:
@@ -568,7 +639,7 @@ class Repository:
                     raise KeyError("History cursor does not belong to this conversation.")
             rows = as_dicts(
                 connection.execute(
-                    f"SELECT rowid AS history_order, {RUN_FIELDS} FROM runs WHERE conversation_id = ? AND (? IS NULL OR rowid < ?) ORDER BY rowid DESC LIMIT ?",
+                    f"SELECT rowid AS history_order, {fields} FROM runs WHERE conversation_id = ? AND (? IS NULL OR rowid < ?) ORDER BY rowid DESC LIMIT ?",
                     (
                         conversation_id,
                         boundary[0] if boundary else None,
@@ -577,6 +648,20 @@ class Repository:
                     ),
                 )
             )
+            if remote:
+                # Always deliver the newest turn intact. Keep large earlier
+                # replies out of live polls until the reader asks for them.
+                remaining = 32 * 1024
+                for index, row in enumerate(rows[1:limit], 1):
+                    (size,) = connection.execute(
+                        "SELECT coalesce(sum(length(CAST(payload_json AS BLOB))), 0) FROM run_events "
+                        "WHERE run_id = ? AND event_type IN ('assistant_message','steering_requested','questions_answered')",
+                        (row["id"],),
+                    ).fetchone()
+                    remaining -= size + len(row["input_json"])
+                    if remaining < 0:
+                        limit = index
+                        break
             more = len(rows) > limit
             rows = rows[:limit]
             cursor = rows[-1]["id"] if more else None
@@ -585,7 +670,7 @@ class Repository:
                 # Many queued turns must never push the executing/paused owner off screen.
                 owners = as_dicts(
                     connection.execute(
-                        f"SELECT rowid AS history_order, {RUN_FIELDS} FROM runs WHERE conversation_id = ? AND status IN "
+                        f"SELECT rowid AS history_order, {fields} FROM runs WHERE conversation_id = ? AND status IN "
                         "('running', 'waiting_approval', 'waiting_connector', 'waiting_computer') ORDER BY rowid",
                         (conversation_id,),
                     )
@@ -779,12 +864,40 @@ class Repository:
         """Keep a compacted reply's position without retaining its token text twice."""
         project_id = self._run_owner(run_id)
         with self._lock, self._history(project_id) as connection:
-            connection.execute(
-                "UPDATE run_events SET event_type = 'assistant_started', "
-                "payload_json = json_object('message_id', json_extract(payload_json, '$.message_id')) "
-                "WHERE run_id = ? AND id = ? AND event_type = 'assistant_delta'",
-                (run_id, event_id),
-            )
+            self._mark_start(connection, run_id, event_id)
+
+    @staticmethod
+    def _mark_start(connection, run_id, event_id):
+        connection.execute(
+            "UPDATE run_events SET event_type = 'assistant_started', "
+            "payload_json = json_object('message_id', json_extract(payload_json, '$.message_id')) "
+            "WHERE run_id = ? AND id = ? AND event_type = 'assistant_delta'",
+            (run_id, event_id),
+        )
+
+    def _keep_steered_replies(self, connection, run_id):
+        # If a follow-up arrived mid-reply, the final event is *after* it.
+        # Preserve the first chunk's position, just as for interrupted replies.
+        if not connection.execute(
+            "SELECT 1 FROM run_events WHERE run_id = ? AND event_type = 'steering_requested' LIMIT 1",
+            (run_id,),
+        ).fetchone():
+            return
+        first, steered = None, False
+        for event_id, kind in connection.execute(
+            "SELECT id, event_type FROM run_events WHERE run_id = ? AND event_type IN "
+            "('model_call_started','assistant_started','assistant_delta','steering_requested',"
+            "'assistant_message') ORDER BY sequence",
+            (run_id,),
+        ):
+            if kind in ("assistant_delta", "assistant_started"):
+                first = first or event_id
+            elif kind == "steering_requested":
+                steered = bool(first)
+            else:
+                if kind == "assistant_message" and first and steered:
+                    self._mark_start(connection, run_id, first)
+                first, steered = None, False
 
     def delete_run_events(self, run_id: str, event_type: str) -> None:
         """Remove one kind of event from a run's trace.
@@ -795,6 +908,8 @@ class Repository:
         """
         project_id = self._run_owner(run_id)
         with self._lock, self._history(project_id) as connection:
+            if event_type == "assistant_delta":
+                self._keep_steered_replies(connection, run_id)
             connection.execute(
                 "DELETE FROM run_events WHERE run_id = ? AND event_type = ?", (run_id, event_type)
             )

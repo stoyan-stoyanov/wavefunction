@@ -574,6 +574,9 @@ def search(request: dict) -> dict:
         "--iglob",
         "!.env*",
     ]
+    if request.get("remote_root"):
+        for excluded in (".ssh", ".aws", ".gnupg"):
+            args += ["--iglob", "!" + excluded]
     if request["glob"]:
         glob = request["glob"]
         if "/" in glob.removeprefix("**/"):
@@ -979,6 +982,11 @@ def _left_out(path: str | None) -> bool:
 def run(request: dict) -> dict:
     """One operation's result, or why it was refused. Anything unforeseen raises."""
     try:
+        if root := request.get("remote_root"):
+            from .remote_files import permitted
+
+            if not permitted(Path(root), Path(request["path"])):
+                raise Refused("denied", "This file is unavailable remotely.")
         return {"ok": True, **OPERATIONS[request["op"]](request)}
     except Refused as refusal:
         if refusal.kind == "not_found" and _left_out(request.get("path")):

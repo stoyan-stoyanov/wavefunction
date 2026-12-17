@@ -1,0 +1,171 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 77;
+    objects = {
+        E10100000000000000000001 = {
+            isa = PBXProject;
+            attributes = {
+                BuildIndependentTargetsInParallel = 1;
+                LastSwiftUpdateCheck = 2600;
+                LastUpgradeCheck = 2600;
+                TargetAttributes = {
+                    E10100000000000000000006 = { CreatedOnToolsVersion = 26.0; };
+                };
+            };
+            buildConfigurationList = E10100000000000000000011;
+            developmentRegion = en;
+            hasScannedForEncodings = 0;
+            knownRegions = (en, Base);
+            mainGroup = E10100000000000000000002;
+            minimizedProjectReferenceProxies = 1;
+            preferredProjectObjectVersion = 77;
+            productRefGroup = E10100000000000000000004;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (E10100000000000000000006);
+        };
+        E10100000000000000000002 = {
+            isa = PBXGroup;
+            children = (E10100000000000000000003, E10100000000000000000017, E10100000000000000000004);
+            sourceTree = "<group>";
+        };
+        E10100000000000000000003 = {
+            isa = PBXFileSystemSynchronizedRootGroup;
+            path = Wavefunction;
+            sourceTree = "<group>";
+        };
+        E10100000000000000000004 = {
+            isa = PBXGroup;
+            children = (E10100000000000000000005);
+            name = Products;
+            sourceTree = "<group>";
+        };
+        E10100000000000000000005 = {
+            isa = PBXFileReference;
+            explicitFileType = wrapper.application;
+            includeInIndex = 0;
+            path = Wavefunction.app;
+            sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        E10100000000000000000006 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = E10100000000000000000012;
+            buildPhases = (
+                E10100000000000000000007,
+                E10100000000000000000008,
+                E10100000000000000000009,
+                E10100000000000000000010,
+                E10100000000000000000018,
+            );
+            buildRules = ();
+            dependencies = ();
+            fileSystemSynchronizedGroups = (E10100000000000000000003);
+            name = Wavefunction;
+            productName = Wavefunction;
+            productReference = E10100000000000000000005;
+            productType = "com.apple.product-type.application";
+        };
+        E10100000000000000000007 = {
+            isa = PBXShellScriptBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            inputPaths = (
+                "$(SRCROOT)/build-channel.sh",
+                "$(SRCROOT)/Channel/main.go",
+                "$(SRCROOT)/Channel/go.mod",
+                "$(SRCROOT)/Channel/go.sum",
+            );
+            name = "Build encrypted channel";
+            outputPaths = ("$(DERIVED_FILE_DIR)/libWave.a");
+            runOnlyForDeploymentPostprocessing = 0;
+            shellPath = /bin/sh;
+            shellScript = "sh \"$SRCROOT/build-channel.sh\"\n";
+        };
+        E10100000000000000000008 = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        E10100000000000000000009 = {
+            isa = PBXFrameworksBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        E10100000000000000000010 = {
+            isa = PBXResourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        E10100000000000000000018 = {
+            isa = PBXShellScriptBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            inputPaths = ("$(SRCROOT)/build-diagrams.sh");
+            name = "Bundle offline diagrams";
+            outputPaths = (
+                "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/mermaid.min.js",
+                "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Mermaid-LICENSE.txt",
+            );
+            runOnlyForDeploymentPostprocessing = 0;
+            shellPath = /bin/sh;
+            shellScript = "sh \"$SRCROOT/build-diagrams.sh\"\n";
+        };
+        E10100000000000000000011 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (E10100000000000000000013, E10100000000000000000014);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        E10100000000000000000012 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (E10100000000000000000015, E10100000000000000000016);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        E10100000000000000000013 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                DEBUG_INFORMATION_FORMAT = dwarf;
+                ENABLE_TESTABILITY = YES;
+                ONLY_ACTIVE_ARCH = YES;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+                SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+            };
+            name = Debug;
+        };
+        E10100000000000000000014 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+                SWIFT_COMPILATION_MODE = wholemodule;
+                SWIFT_OPTIMIZATION_LEVEL = "-O";
+                VALIDATE_PRODUCT = YES;
+            };
+            name = Release;
+        };
+        E10100000000000000000015 = {
+            isa = XCBuildConfiguration;
+            baseConfigurationReference = E10100000000000000000017;
+            buildSettings = {};
+            name = Debug;
+        };
+        E10100000000000000000016 = {
+            isa = XCBuildConfiguration;
+            baseConfigurationReference = E10100000000000000000017;
+            buildSettings = {};
+            name = Release;
+        };
+        E10100000000000000000017 = {
+            isa = PBXFileReference;
+            lastKnownFileType = text.xcconfig;
+            path = Wavefunction.xcconfig;
+            sourceTree = "<group>";
+        };
+    };
+    rootObject = E10100000000000000000001;
+}

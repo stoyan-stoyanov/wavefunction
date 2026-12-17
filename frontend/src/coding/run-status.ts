@@ -33,7 +33,7 @@ function doing(tool: string, args: Record<string, unknown>, count: number): stri
 
 /** The running task's current step, from its events: the tool calls still open, else the model.
  *  None while it compacts the conversation, which the conversation shows where it happens. */
-export function runActivity(events: RunEvent[]): string | null {
+export function runActivity(events: Pick<RunEvent, "event_type" | "payload">[]): string | null {
   const finished = new Set(
     events
       .filter((event) => event.event_type === "tool_completed" || event.event_type === "tool_failed")

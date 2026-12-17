@@ -7,6 +7,7 @@ The root MIT license covers Wavefunction’s original code and documentation. De
 | Component | Source / version | License | Notice location |
 | --- | --- | --- | --- |
 | MCP catalog descriptions and endpoint definitions | [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent/tree/main/optional-mcps), reviewed 2026-09-09 | MIT, Copyright © 2025 Nous Research | `backend/src/wavefunction/vendor/HERMES-LICENSE.txt` |
+| Offline iOS diagrams | [Mermaid](https://github.com/mermaid-js/mermaid) 12.4.1 | MIT, Copyright © 2014–2022 Knut Sveidqvist | The iOS build includes the upstream license as `Mermaid-LICENSE.txt` alongside the renderer. |
 
 ## Connector and model provider logos
 

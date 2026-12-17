@@ -12,6 +12,7 @@ import {
   Settings2,
   Trash2,
   Radar,
+  Smartphone,
 } from "lucide-react";
 import { toast } from "sonner";
 import { NativeView, NativeSection, ViewHeading } from "@/components/native-view";
@@ -35,6 +36,7 @@ import { ComputerSettings } from "@/views/computer-settings";
 import { GeneralSettings } from "@/views/general-settings";
 import { ModelsSettings } from "@/views/models-settings";
 import { NotificationSettings } from "@/views/notification-settings";
+import { RemoteSettings } from "@/views/remote-settings";
 import { SensorSettings } from "@/views/sensor-settings";
 import { AnalyticsSettings } from "./analytics";
 import { WorktreeCleanupSettings } from "./cleanup-settings";
@@ -50,6 +52,7 @@ type SettingsPage =
   | "notifications"
   | "models"
   | "sensor"
+  | "remote"
   | "analytics"
   | "skills"
   | "access"
@@ -64,6 +67,7 @@ const pages = [
   { id: "skills", title: "Skills", icon: BookOpen },
   { id: "access", title: "Access", icon: FolderOpen },
   { id: "computer", title: "Computer use", icon: Monitor },
+  { id: "remote", title: "Remote Control", icon: Smartphone },
   { id: "about", title: "About", icon: Info },
 ] as const;
 
@@ -451,6 +455,8 @@ export default function CodingSettings({
                 }}
               />
             </>
+          ) : page === "remote" ? (
+            <RemoteSettings />
           ) : page === "sensor" ? (
             <SensorSettings />
           ) : page === "analytics" ? (

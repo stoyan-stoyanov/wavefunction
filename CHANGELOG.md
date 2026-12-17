@@ -13,6 +13,65 @@ What changed in each release of Wavefunction, for the people who use it. A pull 
 
 - An HTML page the agent links runs its scripts in the file preview, and the pictures, styles and scripts beside it load, so a gallery or chart the agent made shows as it would in a browser. It still loads nothing from the web and can't reach the app. ([#95](https://github.com/stoyan-stoyanov/wavefunction/pull/95))
 
+## 0.12.0 - 2026-12-14
+
+### Changed
+
+- Scroll through long conversations in [Remote Control](https://remote.wavefunction.si). Earlier messages load automatically as you scroll up, and the full conversation stays on your computer. ([#116](https://github.com/stoyan-stoyanov/wavefunction/pull/116))
+
+### Fixed
+
+- Desktop replies appear more smoothly when words arrive in bursts. Inline code appears with its text, and reopening a chat no longer replays the reply or animates the scroll to the bottom. ([#116](https://github.com/stoyan-stoyanov/wavefunction/pull/116))
+- Progress updates labeled by the model now appear under **View activity**, keeping them out of new replies and copied answers. ([#116](https://github.com/stoyan-stoyanov/wavefunction/pull/116))
+- When you send a follow-up while the agent is working, Remote keeps the conversation in order as the reply streams. ([#116](https://github.com/stoyan-stoyanov/wavefunction/pull/116))
+
+## 0.11.0 - 2026-12-13
+
+### Changed
+
+- Open or use Remote Control to stay signed in on a remembered device for another 24 hours. Disconnect still locks it immediately. ([#115](https://github.com/stoyan-stoyanov/wavefunction/pull/115))
+- [Remote Control on the web](https://remote.wavefunction.si) restores your chat and draft after a connection drops. Follow live helpers, preview and share files, and choose which task alerts to receive. ([#114](https://github.com/stoyan-stoyanov/wavefunction/pull/114))
+
+### Fixed
+
+- Read long messages in full on the web and iPhone, including code blocks and links at the end of a reply. ([#115](https://github.com/stoyan-stoyanov/wavefunction/pull/115))
+
+## 0.10.0 - 2026-12-13
+
+### Added
+
+- Choose a model, attach files, and review approval requests from [Remote Control](https://remote.wavefunction.si). Approving an action or raising a chat’s access level requires a passkey check. ([#112](https://github.com/stoyan-stoyanov/wavefunction/pull/112))
+
+### Changed
+
+- Remote messages now use the same tools and access mode as the chat on your computer, including Computer Use when available. **Full access** lets a paired device run commands outside the sandbox without the usual Code mode prompts. You can read archived chats and helper chats in Remote and continue the conversation in the main chat. ([#112](https://github.com/stoyan-stoyanov/wavefunction/pull/112))
+
+## 0.9.0 - 2026-12-12
+
+### Added
+
+- Follow Computer Use from [Remote Control](https://remote.wavefunction.si), see generated images and download files shared in a chat. The live screen stays above the message box and folds away when the task finishes. ([#111](https://github.com/stoyan-stoyanov/wavefunction/pull/111))
+
+### Changed
+
+- You can send a message to any chat from a device with control enabled. Full Access, archived, helper and folderless chats use Chat mode remotely, with no file tools. ([#111](https://github.com/stoyan-stoyanov/wavefunction/pull/111))
+
+### Fixed
+
+- Building the Computer Use image on a Mac now finds Docker’s credential helper when you launch Wavefunction from Finder. Settings shows build progress and reports failures. ([#111](https://github.com/stoyan-stoyanov/wavefunction/pull/111))
+
+## 0.8.1 - 2026-12-12
+
+### Fixed
+
+- Remote Control could disconnect immediately after scanning the QR code on a Mac. Pairing now uses the trusted certificates bundled with Wavefunction. The Remote Control cards also match the borderless style of other Settings pages. ([#110](https://github.com/stoyan-stoyanov/wavefunction/pull/110))
+
+## 0.8.0 - 2026-12-12
+
+### Added
+
+- [Remote Control](https://www.wavefunction.si/docs/remote-control) (beta) lets you follow tasks, send messages and review edits from your phone or tablet without a Wavefunction account. Turn it on in Settings and choose **Add a device**. Paired devices can see all your projects and chats. Connect once or save a passkey for later. Keep your computer awake with Wavefunction open.
+
 ## 0.7.1 - 2026-12-11
 
 ### Added

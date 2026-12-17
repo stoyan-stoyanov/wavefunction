@@ -121,7 +121,21 @@ class Checkpoints:
             if not folder:
                 raise ValueError("Choose a Git repository to record code history.")
             async with self.ws.reviews.locks.setdefault(str(folder), asyncio.Lock()):
-                code = await self.git(folder, action="checkpoint_capture", owner=thread_id, point=point_id)
+                if (
+                    run["kind"] == "remote"
+                    or run["input"].get("coding_context", {}).get("source") == "remote"
+                ):
+                    from .remote_files import remote_git
+
+                    if run["spec"]["working_directory"] != folder:
+                        raise ValueError("The remote checkout changed.")
+                    code = await remote_git(
+                        self.ws, folder, "checkpoint_capture", owner=thread_id, point=point_id
+                    )
+                else:
+                    code = await self.git(
+                        folder, action="checkpoint_capture", owner=thread_id, point=point_id
+                    )
         except (ValueError, OSError, RuntimeError) as failure:
             error = str(failure)
         events = repo.list_run_events(run_id, limit=1, tail=True)

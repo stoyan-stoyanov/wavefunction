@@ -266,28 +266,61 @@ def cache_response(call_tool: bool, index: int) -> bytes:
                 {
                     "type": "response.output_item.added",
                     "output_index": 0,
+                    "item": {"type": "reasoning", "id": f"rs_{index}", "summary": []},
+                },
+                {
+                    "type": "response.reasoning_summary_part.added",
+                    "output_index": 0,
+                    "summary_index": 0,
+                    "item_id": f"rs_{index}",
+                },
+                {
+                    "type": "response.reasoning_summary_text.delta",
+                    "output_index": 0,
+                    "summary_index": 0,
+                    "delta": "Synthetic reasoning marker.",
+                },
+                {
+                    "type": "response.output_item.done",
+                    "output_index": 0,
                     "item": {
-                        "type": "message",
-                        "id": f"msg_{index}",
-                        "content": [],
-                        "role": "assistant",
-                        "phase": "final_answer",
+                        "type": "reasoning",
+                        "id": f"rs_{index}",
+                        "summary": [],
+                        "encrypted_content": "synthetic-return-state",
                     },
-                },
-                {
-                    "type": "response.output_text.delta",
-                    "output_index": 0,
-                    "content_index": 0,
-                    "delta": "The answer is 42.",
-                },
-                {
-                    "type": "response.output_text.done",
-                    "output_index": 0,
-                    "content_index": 0,
-                    "item_id": f"msg_{index}",
                 },
             ]
         )
+        # The phase arrives on a separate event before the unlabelled text chunks.
+        for output, phase, text in [
+            (1, "commentary", "Checking the calculation."),
+            (2, "final_answer", "The answer is 42."),
+        ]:
+            item = {
+                "type": "message",
+                "id": f"msg_{index}_{output}",
+                "content": [],
+                "role": "assistant",
+                "phase": phase,
+            }
+            events.extend(
+                [
+                    {"type": "response.output_item.added", "output_index": output, "item": item},
+                    {
+                        "type": "response.output_text.delta",
+                        "output_index": output,
+                        "content_index": 0,
+                        "delta": text,
+                    },
+                    {
+                        "type": "response.output_text.done",
+                        "output_index": output,
+                        "content_index": 0,
+                        "item_id": item["id"],
+                    },
+                ]
+            )
     events.append(
         {
             "type": "response.completed",
@@ -305,6 +338,67 @@ def cache_response(call_tool: bool, index: int) -> bytes:
         }
     )
     return b"".join(b"data: " + json.dumps(event).encode() + b"\n\n" for event in events)
+
+
+async def test_phased_reply_keeps_reasoning_and_progress_out_of_live_and_saved_chat(coding, monkeypatch):
+    from support import create
+
+    from wavefunction.provider_chat import ChatCodex
+
+    client, ws, services = coding
+    thread = await create(client)
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(
+            200, content=cache_response(False, 1), headers={"content-type": "text/event-stream"}
+        )
+    )
+    # The runtime deletes transient deltas at completion. Record what a connected
+    # desktop saw as well as what reopening the chat returns.
+    deltas = []
+    original = services.repository.add_run_event
+
+    def record(run_id, event_type, payload, *args, **kwargs):
+        if event_type == "assistant_delta":
+            deltas.append(payload["text"])
+        return original(run_id, event_type, payload, *args, **kwargs)
+
+    monkeypatch.setattr(services.repository, "add_run_event", record)
+    async with httpx.AsyncClient(transport=transport) as http:
+        model = ChatCodex(
+            model="gpt-6.1-sol",
+            api_key=SecretStr("synthetic"),
+            base_url="https://test.invalid/v1",
+            http_async_client=http,
+            use_responses_api=True,
+            streaming=True,
+            store=False,
+            output_version="responses/v1",
+            max_retries=0,
+        )
+        monkeypatch.setattr(services.models, "chat_model", lambda *a, **kw: model)
+        try:
+            run = await ws.send(thread["id"], "Calculate 21 + 21")
+            done = await services.runtime.wait(run["id"])
+        finally:
+            model.root_client.close()
+    assert done["status"] == "completed", done.get("error")
+    assert "".join(deltas) == "The answer is 42."
+    saved = (await client.get(f"/api/coding/threads/{thread['id']}")).json()["runs"][-1]
+    assert saved["output"]["text"] == "The answer is 42."
+    answer = {"text": "The answer is 42.", "message_id": "resp_1"}
+    assert [e["payload"] for e in saved["events"] if e["event_type"] == "assistant_message"] == [answer]
+    assert [e["payload"]["text"] for e in saved["events"] if e["event_type"] == "assistant_commentary"] == [
+        "Checking the calculation."
+    ]
+    assert "Synthetic reasoning marker" not in json.dumps(saved)
+
+    # Reconnecting to a finished stream must replay the same answer and close without waiting.
+    replay = await asyncio.wait_for(client.get(f"/api/runs/{run['id']}/events?after=0"), 3)
+    assert "event: run_completed" in replay.text
+    events = [json.loads(line[6:]) for line in replay.text.splitlines() if line.startswith("data: ")]
+    assert [e["payload"] for e in events if e["event_type"] == "assistant_message"] == [answer]
+    assert "Synthetic reasoning marker" not in replay.text
+    assert run["id"] not in services.runtime.conditions
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
@@ -430,7 +524,8 @@ async def test_codex_cache_routing_and_streamed_history_survive_tool_retry_and_n
         assert "x-codex-turn-state" not in seen[-1][0]  # New turn, same cache/session key.
         assert seen[-1][0]["session-id"] == "chat-a"
         assert seen[-1][1]["input"][: len(seen[2][1]["input"])] == seen[2][1]["input"]
-        assert seen[-1][1]["input"][-2]["phase"] == "final_answer"
+        assert [item.get("phase") for item in seen[-1][1]["input"][-3:-1]] == ["commentary", "final_answer"]
+        assert "Synthetic reasoning marker" in json.dumps(seen[-1][1]["input"])
         await invoke(next_turn, restored)
         assert seen[-1][0]["x-codex-turn-state"] == "route-4"
         await invoke(next_turn, restored, chat="fork-b")

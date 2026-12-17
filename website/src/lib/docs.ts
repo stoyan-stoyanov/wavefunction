@@ -23,6 +23,7 @@ export const DOCS = [
     pages: [
       { path: "/docs/parallel-work", label: "Parallel work" },
       { path: "/docs/routines", label: "Scheduled tasks" },
+      { path: "/docs/remote-control", label: "Remote Control" },
       { path: "/docs/computer-use", label: "Computer use" },
       { path: "/docs/connectors-and-skills", label: "Connectors and skills" },
       { path: "/docs/designs", label: "Designs" },

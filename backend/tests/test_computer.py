@@ -176,29 +176,31 @@ async def test_docker_recovery_waits_for_readiness_and_prevents_overlapping_oper
     release.set()
     assert not (await probe).building and not manager.status_cached().building
 
-    # A finished build reads as building until the status has seen its image, never as
-    # "not built", which would stop the Settings page polling.
-    import contextlib
-
-    from wavefunction import computer
-
-    @contextlib.contextmanager
-    def staging(prefix=""):
-        yield str(tmp_path)
-
-    monkeypatch.setattr(computer.tempfile, "TemporaryDirectory", staging)
-    monkeypatch.setattr(computer, "image_context_dir", lambda: tmp_path)
-    monkeypatch.setattr(manager, "docker", lambda: "docker")
+    # A GUI launch can find Docker by an absolute path but still lack the
+    # credential helper shipped beside the real executable.
+    binaries = tmp_path / "Docker.app/Contents/Resources/bin"
+    binaries.mkdir(parents=True)
+    cli = binaries / "docker"
+    helper = binaries / "docker-credential-fixture"
+    cli.write_text("#!/bin/sh\nexec docker-credential-fixture\n")
+    helper.write_text("#!/bin/sh\necho 'helper found'\n")
+    cli.chmod(0o755)
+    helper.chmod(0o755)
+    link = tmp_path / "docker"
+    link.symlink_to(cli)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
     release = asyncio.Event()
-    manager._run = slow_list
+    manager = DesktopManager(docker_path=str(link), run_command=slow_list)
     listing.clear()
-    manager._stream_build = lambda docker, context: asyncio.sleep(0)
+    # Keep reporting the build until the probe sees its image, or Settings stops polling.
     assert manager.start_build()
+    assert manager._build_task is not None
     await listing.wait()
     assert manager.status_cached().building
     release.set()
-    while manager.status_cached().building:
-        await asyncio.sleep(0.01)
+    await manager._build_task
+    assert manager.status_cached().build_log == ["helper found", "Build finished."]
+    assert os.environ["PATH"] == "/usr/bin:/bin"
     assert manager.status_cached().image_ready
 
     # On Linux systemd runs Docker Desktop: restarted as the user's service, one operation at a

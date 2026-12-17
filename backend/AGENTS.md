@@ -1,6 +1,6 @@
 # Wavefunction engine (backend)
 
-Python 3.12, FastAPI and LangGraph. Read the root [AGENTS.md](../AGENTS.md) first; [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) follows one task through the system.
+Python 3.12, FastAPI and LangGraph. Read [AGENTS.md](../AGENTS.md), then [task flow](../docs/ARCHITECTURE.md).
 
 ## Where things are (`src/wavefunction/`)
 
@@ -21,14 +21,14 @@ Python 3.12, FastAPI and LangGraph. Read the root [AGENTS.md](../AGENTS.md) firs
 | API response shapes | `responses.py` (the `response_model` of each route) | `conftest.py` checks every response against its model |
 | What the model reads | assembled by `agent_factory.py`, `local_coding.py`, `toolkit.py`; committed in `tests/fixtures/prompt_surface/default_chat.md` | `test_prompt_surface.py` |
 
-The tests drive the HTTP API, so find a behavior's tests by its route or name, not by imports: `rg -l "/fork" tests/`.
+Find HTTP tests by route or name with `rg -l "/fork" tests/`.
 
 ## Testing
 
 - Run pytest from this folder: `uv run --no-sync pytest tests/test_x.py -k name`. The whole suite: `npm run test:backend` from the root.
 - `tests/conftest.py` gives each run a temporary data folder and signs `gh` out. Its `coding` fixture serves the API over isolated services; `ScriptedModel`, `tool_call_message` and `script_gateway` drive real tool loops without a model. The plain helpers `create`, `git` and `repository` are in `tests/support.py`. No test module imports another.
 - Markers: `sandbox` (needs Seatbelt or `bwrap`; skipped elsewhere), `destructive` (runs real deletions; CI only, never locally), `live` (real external services; opt-in with `-m live`).
-- The irreversible-command classifier's table test is in `test_sandbox.py`, which is `destructive` as a whole, so it runs only in CI: try new cases locally by passing their text to `command_danger`.
+- `test_sandbox.py` is destructive and CI-only. Check command text locally with `command_danger`.
 - The budget (count and time) is in [docs/TESTING.md](../docs/TESTING.md) and enforced by `conftest.py`.
 
 ## Rules here
@@ -38,6 +38,15 @@ The tests drive the HTTP API, so find a behavior's tests by its route or name, n
 - `tool_schemas.py` replaces LangChain's `create_schema_from_function`, which an upgrade can move: `test_tool_schemas.py` fails if the replacement stops taking effect.
 - Real accounts, the Keychain, credentials and user repositories stay out of ordinary tests.
 - Live connector checks (`npm run test:connectors:live`) are opt-in and never use real account mutations as fixtures.
-- `http.server`'s `HTTPServer` looks up its own address when it binds. Nothing reads the answer, and where the resolver doesn't answer (GitHub's macOS 15 and 26 runners) that takes 35 s, so `conftest.py` stubs `socket.getfqdn`, a program a test starts in its own process uses a plain `socketserver` server, and the OAuth callback server skips the lookup.
-- Git on macOS writes paths precomposed (NFC), while a folder made in Finder keeps its accents decomposed (NFD) on disk: compare such paths normalized.
-- Compare builds on Python 3.12, as CI and the app do: 3.13 strips docstring indentation, which changes `tools_sha256`.
+- `HTTPServer` hostname lookup can stall 35 s on macOS CI. `conftest.py` stubs `socket.getfqdn`, the OAuth callback skips it and test subprocesses use `socketserver`.
+- Match chat byte limits across Python and both Go scanners.
+- Page runs. Keep steer order.
+- Track phases by block index.
+- Remote uses `_send(source="remote", message_files=…)`. Keep legacy `folder_grants`.
+- Edit devices in place. Never persist guests.
+- Passkey prompts pause guest pings. Honor the challenge deadline.
+- Test packaged pairing. Keep Codex Python’s CA policy beside `ssl.py`.
+- Docker builds need helpers beside the resolved CLI on PATH.
+- Remote reads and checkpoints need narrower `remote_git` grants.
+- On macOS, normalize Git (NFC) and Finder (NFD) paths before comparing.
+- Compare on Python 3.12 (CI/app). 3.13 strips docstring indents, changing `tools_sha256`.

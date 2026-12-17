@@ -77,7 +77,7 @@ export function ComputerSettings() {
   async function build() {
     try {
       await api.buildComputerImage();
-      setStatus((current) => (current ? { ...current, building: true } : current));
+      setStatus((current) => (current ? { ...current, building: true, build_log: [] } : current));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not start the build.");
     }
@@ -165,16 +165,7 @@ export function ComputerSettings() {
         ) : null}
 
         {status && !status.image_ready && !status.building && !status.docker_problem ? (
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-card px-4 py-3">
-            <p className="text-sm text-muted-foreground">
-              {status.image_update_available
-                ? "Desktop update available. Update it to use computer tools with this version of Wavefunction."
-                : "The desktop image is not built yet."}
-            </p>
-            <Button size="sm" disabled={busy || !status.docker_available} onClick={() => void build()}>
-              {status.image_update_available ? "Update desktop" : "Build the desktop"}
-            </Button>
-          </div>
+          <BuildPrompt status={status} busy={busy} onBuild={() => void build()} />
         ) : null}
 
         {status?.building ? (
@@ -194,5 +185,40 @@ export function ComputerSettings() {
         </p>
       </NativeSection>
     </NativeView>
+  );
+}
+
+function BuildPrompt({
+  status,
+  busy,
+  onBuild,
+}: {
+  status: ComputerStatus;
+  busy: boolean;
+  onBuild: () => void;
+}) {
+  const lastLine = status.build_log.at(-1) ?? "";
+  const failed = /^(Build failed|Build stopped)/.test(lastLine);
+  const update = status.image_update_available;
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-xl bg-card px-4 py-3">
+      {failed ? (
+        <div role="alert" className="min-w-0 text-sm text-destructive">
+          {lastLine}
+          {status.build_log.length > 1 ? (
+            <p className="mt-1 break-words text-xs text-muted-foreground">{status.build_log.at(-2)}</p>
+          ) : null}
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {update
+            ? "Desktop update available. Update it to use computer tools with this version of Wavefunction."
+            : "The desktop image is not built yet."}
+        </p>
+      )}
+      <Button size="sm" disabled={busy || !status.docker_available} onClick={onBuild}>
+        {failed ? "Try again" : update ? "Update desktop" : "Build the desktop"}
+      </Button>
+    </div>
   );
 }

@@ -266,7 +266,8 @@ def build_agent(spec: AgentSpecV2, models: ModelGateway, context: ToolContext, *
         from .coding_questions import build_ask_user
 
         tools.append(build_ask_user())
-        if not context.parent_run_id:
+        # A root run with a folder ceiling is remote and cannot add helpers or global tools.
+        if not context.parent_run_id and context.folder_grants is None:
             from .coding_agents import build_agent_tools
             from .project_tools import build_project_tools
             from .routines import build_routine_tools

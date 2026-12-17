@@ -31,7 +31,7 @@ from .connector_setup import connector_status
 from .execution_policy import COMPACT_KEY, LIMIT_MARK, _is_user_message
 from .folder_setup import REPOSITORY, picked_folder, record_folder, setup_status
 from .local_coding import REPOSITORY_FOLDERS_SETTING
-from .models import NESTED_USAGE, ModelGateway, describe_provider_error, message_usage
+from .models import NESTED_USAGE, ModelGateway, assistant_text, describe_provider_error, message_usage
 from .models import merge_usage as _merge_usage
 from .records import Run, RunEvent
 from .repository import Repository
@@ -206,49 +206,6 @@ def stream_finished(status: str) -> bool:
     return status in TERMINAL_STATUSES or status == "waiting_approval"
 
 
-def _delta_text(message: Any) -> str:
-    """The streamable text in one message chunk, "" when it carries none.
-
-    Only the model node's assistant prose streams; tool chunks and tool-call argument deltas
-    have their own events and would render as noise.
-    """
-    if getattr(message, "type", "") not in ("ai", "AIMessageChunk"):
-        return ""
-    content = getattr(message, "content", "")
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "".join(
-            block.get("text", "")
-            for block in content
-            if isinstance(block, dict) and block.get("type") == "text"
-        )
-    return ""
-
-
-def assistant_text(message: Any) -> str:
-    """What one assistant message says, whatever shape the provider put it in.
-
-    The Responses API — which a ChatGPT sign-in always uses — puts assistant text in a list of
-    content blocks, not a string. Every place that read `.content` and checked `isinstance(str)`
-    therefore saw nothing on those models, and one of them then walked further back and recorded
-    a *tool result* as the agent's answer: an agent that replied "21 + 21 = 42." had its run
-    saved as "42".
-    """
-    if not isinstance(message, AIMessage):
-        return ""
-    content = getattr(message, "content", "")
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "".join(
-            block.get("text", "")
-            for block in content
-            if isinstance(block, dict) and block.get("type") == "text"
-        )
-    return ""
-
-
 @dataclass
 class ActiveRun:
     agent: Any
@@ -416,6 +373,7 @@ class RuntimeManager:
                     parent_run_id=parent_run_id,
                     local_read_only=local_read_only,
                     folder_grants=folder_grants,
+                    remote=kind == "remote",
                     connectors=self.connectors,
                     skills=self.skills,
                     computer=self.computer,
@@ -923,10 +881,8 @@ class RuntimeManager:
 
         open_calls: dict[str, str] = {}
         seen_messages: set[str] = set()
-        # Assistant tokens stream to the UI as they arrive, in buffered pieces rather than one
-        # event per token — every event is a SQLite row, and a row per token would swamp the
-        # database for text the finished run stores anyway. The delta rows are deleted once the
-        # run settles; until then they are what a reconnecting client replays.
+        # Buffer streamed tokens into SQLite rows for reconnects until the run settles.
+        phases: dict[int, str] = {}
         delta_buffer = ""
         delta_message_id = None
         partial_after = 0
@@ -1036,6 +992,7 @@ class RuntimeManager:
                                 payload = {**payload, "run_usage": active.usage}
                             recorded = await emit(event, payload)
                             if event == "model_call_started":
+                                phases.clear()
                                 partial_after = recorded["sequence"]
                             elif event == "model_call_failed":
                                 await preserve_partial()
@@ -1061,7 +1018,7 @@ class RuntimeManager:
                         if message_id != delta_message_id:
                             await flush_deltas(force=True)
                             delta_message_id = message_id
-                        piece = _delta_text(message)
+                        piece = assistant_text(message, phases=phases)
                         if piece:
                             partial_pending = True
                             delta_buffer += piece
@@ -1424,6 +1381,7 @@ class RuntimeManager:
                 parent_run_id=run.get("parent_run_id"),
                 local_read_only=run["input"].get("local_read_only", False),
                 folder_grants=run["input"].get("folder_grants"),
+                remote=run["kind"] == "remote",
                 connectors=self.connectors,
                 skills=self.skills,
                 computer=self.computer,
@@ -1553,11 +1511,19 @@ class RuntimeManager:
             return self.repository.get_run(run_id)
 
     async def answer_questions(
-        self, run_id: str, answers: dict[str, str], sequence: int, *, dismiss: bool = False
+        self,
+        run_id: str,
+        answers: dict[str, str],
+        sequence: int,
+        *,
+        dismiss: bool = False,
+        source: str | None = None,
     ):
         """Answer a paused task's open questions, or close them unanswered (`dismiss`)."""
         async with self._run_lock(run_id):
-            return await self._answer_questions(run_id, answers, sequence, "dismissed" if dismiss else None)
+            return await self._answer_questions(
+                run_id, answers, sequence, "dismissed" if dismiss else None, source=source
+            )
 
     async def _answer_questions(
         self,
@@ -1598,22 +1564,9 @@ class RuntimeManager:
             answer = {item.id: {closed: True, **origin} for item in pending}
             payload: dict[str, Any] = {"sequence": sequence, closed: True, **origin}
         else:
-            expected = {f"{item.id}:{q['id']}" for item in pending for q in item.value["questions"]}
-            if (
-                not pending
-                or set(answers) != expected
-                or any(not a.strip() or len(a) > 4000 for a in answers.values())
-            ):
-                raise ValueError("Answer each question with up to 4,000 characters.")
-            answer = {
-                item.id: {
-                    "answers": {
-                        q["id"]: answers[f"{item.id}:{q['id']}"].strip() for q in item.value["questions"]
-                    }
-                }
-                for item in pending
-            }
-            payload = {"sequence": sequence, "answers": answers}
+            from .coding_questions import question_responses
+
+            answer, payload = question_responses(pending, answers, sequence, source)
         emit = self._emitter(run_id, self.conditions[run_id])
         await emit("questions_answered", payload)
         self.repository.update_run(run_id, status="queued", expected_status="waiting_approval")
@@ -2025,7 +1978,9 @@ def _message_events(message: Any, open_calls: dict[str, str], agent_id: str = ""
     harness = limit_message(message) or (getattr(message, "response_metadata", None) or {}).get(
         "wavefunction_truncated"
     )
-    if (said := assistant_text(message)).strip() and not harness:
+    if not harness and (progress := assistant_text(message, commentary=True)).strip():
+        events.append({"type": "assistant_commentary", "node_id": None, "payload": {"text": progress}})
+    if not harness and (said := assistant_text(message)).strip():
         events.append(
             {
                 "type": "assistant_message",

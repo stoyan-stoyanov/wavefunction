@@ -1,7 +1,9 @@
 """Chats: isolation, rejected folders, search, forks, attachments and history pages."""
 
 import asyncio
+import base64
 import gc
+import json
 import os
 from pathlib import Path
 
@@ -12,6 +14,8 @@ from support import create
 
 
 async def test_threads_isolate_context_folders_models_and_attachments(coding, tmp_path):
+    from wavefunction.remote_actions import capture, dispatch
+
     client, ws, services = coding
     folders = [tmp_path / "one", tmp_path / "two"]
     for folder in folders:
@@ -108,6 +112,106 @@ async def test_threads_isolate_context_folders_models_and_attachments(coding, tm
     # and the other chat is shown nothing.
     assert seen[2][: asked + 2] == seen[0][: asked + 2]
     assert not any(isinstance(m.content, list) for m in seen[3])
+
+    # Share only the second conversation. Even a browser that knows the other
+    # chat ID cannot fetch its messages or the contents of a draft attachment.
+    device = {"chats": {b["id"]: capture(ws, b["id"])}, "control": False}
+    chat = {"op": "chat", "thread": b["id"]}
+    page = await dispatch(services, device, chat)
+    assert "Second finished" in str(page) and "First finished" not in str(page)
+    assert "private.txt" not in str(page)
+    assert await dispatch(services, device, {**chat, "revision": page["revision"]}) == {"unchanged": True}
+    with pytest.raises(KeyError):
+        await dispatch(services, device, {**chat, "thread": a["id"]})
+    with pytest.raises(ValueError, match="View only"):
+        await dispatch(services, device, {**chat, "op": "send", "text": "Edit", "run": second["id"]})
+    # The same chat captures the same tools and mode from either client.
+    connected = {"all_chats": True, "control": True}
+    await check_shared_files(services, a, b, first["id"], folders, png.getvalue())
+    before = await dispatch(services, connected, chat)
+    later = await create(client, folder=str(folders[1]), mode="full")
+    listed = await dispatch(services, connected, {"op": "list"})
+    assert {row["id"] for row in listed["chats"]} >= {a["id"], b["id"], later["id"]}
+    limited = await dispatch(services, device, {"op": "list"})
+    assert [row["id"] for row in limited["chats"]] == [b["id"]]
+    view = await dispatch(services, connected, {**chat, "thread": later["id"]})
+    alerts = {"op": "notifications"}
+    with pytest.raises(ValueError):
+        await dispatch(services, device, alerts)
+    baseline = await dispatch(services, connected, alerts)
+    assert not baseline["items"]
+    assert view["mode"] == "full" and not view["chat_only"] and not view["view_only"]
+    message = {"op": "send", "thread": later["id"], "text": "Explain this", "scope": view["scope"]}
+    with pytest.raises(ValueError, match="View only"):
+        await dispatch(services, {**connected, "control": False}, message)
+    from wavefunction.remote_control import ControlSession
+
+    session = ControlSession("https://remote.example.com")
+    route = {"thread": later["id"], "scope": view["scope"]}
+    draft = await client.post(
+        f"/api/coding/threads/{later['id']}/attachments", files={"file": ("draft.txt", b"Mac draft")}
+    )
+    upload = {**route, "op": "upload", "batch": "phone", "name": "phone.txt", "size": 3, "chunk": "YWJj"}
+    # The iOS Files picker can return arbitrary files. Refuse unsupported types on the first chunk.
+    refused = await dispatch(
+        services, connected, {**upload, "name": "video.mov", "size": 9000000}, session=session
+    )
+    assert "Unsupported file type" in refused["error"]
+    await dispatch(services, connected, upload, session=session)
+    with pytest.raises(ValueError, match="Missing upload"):
+        await dispatch(
+            services,
+            connected,
+            {**message, "batch": "phone", "thread": b["id"], "scope": before["scope"], "run": second["id"]},
+            session=session,
+        )
+    message["batch"] = "phone"
+    assert await dispatch(services, connected, message, session=session) == {"accepted": True}
+    run = ws.runs(later["id"])[0]
+    await services.runtime.wait(run["id"])
+    saved = services.repository.get_run(run["id"])
+    assert saved["status"] == "completed" and saved["input"]["coding_context"]["source"] == "remote"
+    assert "folder_grants" not in saved["input"] and not saved["input"].get("local_read_only")
+    assert saved["spec"]["working_directory"] == str(folders[1])
+    assert saved["spec"]["tools"] == services.repository.get_run(second["id"])["spec"]["tools"]
+    assert {"computer_screenshot", "run_command", "web_search"} <= {
+        tool["name"] for tool in saved["spec"]["tools"]
+    }
+    assert [f["name"] for f in saved["input"]["initial_reference_files"]] == ["phone.txt"]
+    assert [f["id"] for f in ws.attachments(later["id"])] == [draft.json()["id"]]
+    assert ws.thread(later["id"])["mode"] == "full"
+    page = await dispatch(services, connected, {**alerts, "revision": baseline["cursor"]})
+    assert page["items"] == [{"thread": later["id"], "kind": "run_completed"}]
+    assert not (await dispatch(services, connected, {**alerts, "revision": page["cursor"]}))["items"]
+    assert "Explain this" in str(await dispatch(services, connected, {**chat, "thread": later["id"]}))
+    # Model choices are resolved locally, never from phone-supplied provider settings.
+    services.repository.set_setting("enabled_models", ["demo::demo-reliable", "demo::another-demo"])
+    options = (await dispatch(services, connected, chat))["models"]
+    change = {**chat, "op": "configure", "run": second["id"], "scope": before["scope"]}
+    with pytest.raises((KeyError, ValueError)):
+        await dispatch(services, connected, {**change, "choice": "other-provider::arbitrary"})
+    await dispatch(
+        services, connected, {**change, "choice": next(row["id"] for row in options if not row["selected"])}
+    )
+    assert ws.thread(b["id"])["model"]["model"] == "another-demo"
+    # A stale send must never silently adopt another model or checkout.
+    with pytest.raises(ValueError, match="Chat changed"):
+        await dispatch(
+            services,
+            connected,
+            {**chat, "op": "send", "text": "Edit", "run": second["id"], "scope": before["scope"]},
+        )
+    before = await dispatch(services, connected, chat)
+    moved = await client.patch(f"/api/coding/threads/{b['id']}", json={"folder": str(folders[0])})
+    assert moved.is_success
+    with pytest.raises(ValueError, match="Chat changed"):
+        await dispatch(services, device, chat)
+    with pytest.raises(ValueError, match="Chat changed"):
+        await dispatch(
+            services,
+            connected,
+            {**chat, "op": "send", "text": "Edit", "run": second["id"], "scope": before["scope"]},
+        )
 
 
 async def test_private_data_and_relative_folders_rejected(coding):
@@ -373,6 +477,8 @@ async def test_accepted_attachment_survives_removal_restart_and_fork_until_histo
 async def test_history_pages_migrate_populated_data_keep_active_owner_and_reject_foreign_cursors(
     coding, monkeypatch
 ):
+    from wavefunction.remote_actions import dispatch
+
     client, ws, services = coding
     thread, other = await create(client), await create(client)
     repo = services.repository
@@ -383,6 +489,30 @@ async def test_history_pages_migrate_populated_data_keep_active_owner_and_reject
         repo.add_run_event(run["id"], "text_delta", {"text": f"Event {index}"})
         runs.append(run["id"])
     foreign = repo.create_run(ws.agent_id, {"text": "Other chat"}, other["conversation_id"], spec=None)
+    # The live reply stays in its original place across a follow-up, even after
+    # more chunks arrive than fit in the old event window.
+    device = {"all_chats": True, "control": True}
+    query = {"op": "chat", "thread": thread["id"]}
+    pieces = [f"Paragraph {i} 🌊\n\n" for i in range(85)]
+    for i, piece in enumerate(pieces):
+        if i == 70:
+            repo.add_run_event(runs[-1], "steering_requested", {"text": "Follow-up"})
+        repo.add_run_event(runs[-1], "assistant_delta", {"message_id": "temp", "text": piece})
+    live = await dispatch(services, device, query)
+    assert [m["text"] for m in live["messages"][-3:]] == ["Turn 62", "".join(pieces), "Follow-up"]
+    repo.add_run_event(runs[-1], "assistant_message", {"message_id": "final", "text": "Final"})
+    repo.add_run_event(runs[-1], "assistant_delta", {"message_id": "next", "text": "More"})
+    page = await dispatch(services, device, {**query, "before": ""})
+    assert [m["text"] for m in page["messages"][-4:]] == ["Turn 62", "Final", "Follow-up", "More"]
+    assert page["messages"][-3]["id"] == live["messages"][-2]["id"]
+    assert page["older"] == runs[-3]
+    previous = {**query, "scope": page["scope"], "before": page["older"]}
+    batch = await dispatch(services, device, previous)
+    assert [m["text"] for m in batch["messages"]] == ["Turn 57", "Turn 58", "Turn 59"]
+    with pytest.raises(KeyError):
+        await dispatch(services, device, {**previous, "before": foreign["id"]})
+    with pytest.raises(ValueError):
+        await dispatch(services, device, {**previous, "scope": "wrong"})
     # Upgrade an already populated package, as an existing installation would.
     package = repo.package(ws.agent_id)
     with package.connect() as db:
@@ -391,7 +521,11 @@ async def test_history_pages_migrate_populated_data_keep_active_owner_and_reject
     base = f"/api/coding/threads/{thread['id']}"
     latest = (await client.get(base)).json()
     assert [run["id"] for run in latest["runs"]] == [runs[0], *runs[13:]]
-    assert all(len(run["events"]) == 1 for run in latest["runs"])
+    assert all(len(run["events"]) == 1 for run in latest["runs"][:-1])
+    assert len(latest["runs"][-1]["events"]) == len(pieces) + 4
+    repo.delete_run_events(runs[-1], "assistant_delta")
+    settled = await dispatch(services, device, query)
+    assert [m["text"] for m in settled["messages"][-3:]] == ["Turn 62", "Final", "Follow-up"]
     assert latest["older_cursor"] == runs[13]
     older = (await client.get(base + "/history", params={"before": latest["older_cursor"]})).json()
     assert [run["id"] for run in older["runs"]] == runs[:13]
@@ -410,6 +544,7 @@ async def test_history_pages_migrate_populated_data_keep_active_owner_and_reject
     assert "idx_runs_conversation" in str([tuple(row) for row in plan])
     # New messages do not shift the cursor into duplicates or skip older messages.
     repo.create_run(ws.agent_id, {"text": "Arrived later"}, thread["conversation_id"], spec=None)
+    assert await dispatch(services, device, previous) == batch
     assert (await client.get(base + "/history", params={"before": latest["older_cursor"]})).json() == older
     # A cancelled follow-up finishes before its older owner. Completion indicators
     # must advance when the owner subsequently finishes, regardless of message order.
@@ -453,3 +588,98 @@ async def test_history_pages_migrate_populated_data_keep_active_owner_and_reject
     following = response.json()
     assert following["input"]["wait_for"] == []
     assert (await services.runtime.wait(following["id"]))["status"] == "completed"
+
+
+async def check_shared_files(services, a, b, run_id, folders, png):
+    from unittest.mock import patch
+
+    from wavefunction.computer import find_sentinel, save_screenshot
+    from wavefunction.remote_actions import dispatch
+    from wavefunction.remote_media import CHUNK, Media
+
+    device = {"all_chats": True, "control": True}
+    repo = services.repository
+    media = Media()
+    thread = {"op": "chat", "thread": a["id"], "rich": True}
+    root = folders[0]
+    original = b"hello" * CHUNK
+    path = root / "sales report.csv"
+    path.write_bytes(original)
+    (root / "figure.png").write_bytes(png)
+    (root / "other").symlink_to(folders[1], target_is_directory=True)
+    repo.add_run_event(
+        run_id,
+        "assistant_message",
+        {
+            "text": "[CSV](sales%20report.csv) [external](../two/marker.txt) [other](other/marker.txt) "
+            "![chart](https://example.com/draw?id=2) "
+            "`[example](marker.txt)` [no](https://example.com)"
+        },
+    )
+    repo.add_run_event(
+        run_id,
+        "tool_completed",
+        {"result": json.dumps({"images": [{"path": "figure.png"}]})},
+        "generate_image",
+    )
+    owner = services.coding_workspace.agent_id
+    frame = find_sentinel(save_screenshot(services.files, owner, a["conversation_id"], png))
+    assert frame
+    repo.update_run(run_id, status="running")
+    repo.add_run_event(run_id, "screenshot", {"file": frame, "agent_id": owner})
+    live = await dispatch(services, device, thread, media)
+    assert live["screen"]["name"] == Path(frame).name
+    frame = find_sentinel(save_screenshot(services.files, owner, a["conversation_id"], png))
+    assert frame
+    repo.add_run_event(run_id, "screenshot", {"file": frame, "agent_id": owner})
+    new = await dispatch(services, device, {**thread, "revision": live["revision"]}, media)
+    assert new["screen"]["id"] != live["screen"]["id"]
+    repo.update_run(run_id, status="completed")
+    page = await dispatch(services, device, thread, media)
+    assert page["screen_run"] == run_id and page["run"] is None
+    offered = {f["name"]: f for turn in page["messages"] for f in turn.get("files", [])}
+    assert set(offered) == {"private.txt", "shot.png", "figure.png", path.name, "image.jpg"}
+    assert page["screen"]["name"] == Path(frame).name
+    assert not any("screen" in turn for turn in page["messages"])
+    request = {"op": "file", "thread": a["id"], "scope": page["scope"], "file": offered[path.name]["id"]}
+
+    async def fetch(**options):
+        return base64.b64decode((await dispatch(services, device, {**request, **options}, media))["data"])
+
+    with patch("wavefunction.remote_media.fetch_media", return_value=(png, "image/png")) as read_image:
+        assert (await fetch(file=offered["image.jpg"]["id"], preview=True)).startswith(b"\xff\xd8")
+        assert await fetch(file=offered["image.jpg"]["id"]) == png
+        read_image.assert_called_with("https://example.com/draw?id=2")
+    assert (await fetch(file=page["screen"]["id"], preview=True)).startswith(b"\xff\xd8")
+    with pytest.raises(ValueError):
+        await fetch(file=page["screen"]["id"])
+    assert await fetch(file=offered["private.txt"]["id"]) == b"Only thread one knows this"
+    assert await fetch(file=offered["shot.png"]["id"], preview=True) != png
+    assert await fetch(offset=CHUNK) == original[CHUNK : CHUNK * 2]
+    # A large prior turn should travel once, on demand. Its files must still
+    # work after a live poll, reopening the page and fetching the current screen.
+    large = "Map 🌊\n" * 12000
+    repo.add_run_event(run_id, "assistant_message", {"text": large})
+    recent = repo.create_run(owner, {"text": "Continue"}, a["conversation_id"], spec=None)
+    repo.update_run(recent["id"], status="completed")
+    latest = await dispatch(services, device, {**thread, "before": ""}, media)
+    assert [m["text"] for m in latest["messages"]] == ["Continue"]
+    older = {**thread, "scope": latest["scope"], "before": latest["older"]}
+    for _ in range(2):
+        previous = await dispatch(services, device, older, media)
+        assert large in [m["text"] for m in previous["messages"]]
+        assert any(f["id"] == request["file"] for m in previous["messages"] for f in m.get("files", []))
+        await dispatch(services, device, {**thread, "before": ""}, media)
+        assert await fetch(offset=CHUNK) == original[CHUNK : CHUNK * 2]
+    with pytest.raises(ValueError):
+        await fetch(file="marker.txt")
+    with pytest.raises(ValueError):
+        await fetch(
+            thread=b["id"],
+            scope=(await dispatch(services, device, {"op": "chat", "thread": b["id"]}))["scope"],
+        )
+    with pytest.raises(ValueError):
+        await dispatch(services, {**device, "control": False}, request, media)
+    path.write_text("changed")
+    with pytest.raises(ValueError):
+        await fetch(offset=CHUNK)

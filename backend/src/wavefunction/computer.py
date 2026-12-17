@@ -499,12 +499,18 @@ class DesktopManager:
                 self._status.building = False
 
     async def _stream_build(self, docker: str, context: str) -> None:
+        # Docker looks up credential helpers by name. A GUI launch can find the
+        # CLI by absolute path without its sibling executables being on PATH.
+        path = os.environ.get("PATH") or os.defpath
+        if Path(docker).is_absolute():
+            path += os.pathsep + str(Path(docker).resolve().parent)
         process = await asyncio.create_subprocess_exec(
             docker,
             "build",
             "-t",
             self._status.image_tag or image_tag(),
             context,
+            env={**os.environ, "PATH": path},
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             stdin=asyncio.subprocess.DEVNULL,
