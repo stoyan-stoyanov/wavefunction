@@ -43,6 +43,8 @@ export const words = {
   yourComputer: () => (linux() ? "your computer" : "your Mac"),
   fileManager: () => (linux() ? "File manager" : "Finder"),
   system: () => (linux() ? "Linux" : "macOS"),
+  /** Where the app's status icon sits. */
+  statusArea: () => (linux() ? "system tray" : "menu bar"),
   /** The key that shortcuts hold, written before the other key: ⌘0 or Ctrl+0. */
   shortcutKey: () => (linux() ? "Ctrl+" : "⌘"),
 };

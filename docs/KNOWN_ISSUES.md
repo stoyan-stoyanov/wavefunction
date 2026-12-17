@@ -35,6 +35,7 @@ Linux is experimental and community-supported: releases have unsigned x86-64 dow
 - In a Git worktree the app made, a command can't rewrite the shared `packed-refs` or `shallow` file: git fails with "Device or resource busy" when deleting a packed branch or tag, packing refs (`git pack-refs`, `git gc`) or deepening a shallow clone. Commits, fetches and deleting refs that aren't packed work. Seatbelt can allow one file by its path, including git's `packed-refs.lock` beside it; a mount can't, so the shared Git folder is a throwaway copy where only the granted entries are mounted back, and renaming over a mounted file fails.
 - A command without network access still has a loopback interface of its own: a server it starts there is reachable only from inside that command, so the computer-use desktop can't open it either.
 - The downloads need glibc 2.35 or later (Ubuntu 22.04, Debian 12), the version they're built against.
+- The tray icon needs an AppIndicator library (the `.deb` installs `libayatana-appindicator3-1`); without one there is no icon. GNOME shows it only with the AppIndicator extension, which Ubuntu turns on.
 - Dictation and the in-app installs of the Microsoft, Google and email integrations are macOS-only. The AppImage updates itself; the `.deb` doesn't.
 - Computer use starts and restarts only a Docker that systemd runs: Docker Desktop's `docker-desktop` user service, a rootless Docker Engine's `docker` user service, or the system's `docker` service, through `pkexec`, which needs the desktop's polkit agent to ask for the password. Any other Docker the user starts themselves.
 
@@ -77,7 +78,7 @@ Linux is experimental and community-supported: releases have unsigned x86-64 dow
 
 - A linked file is checked (inside the chat's folders, not Git metadata or private data, not runnable for Default app) and then read or opened by its path. A process that swaps the file for a symlink in that instant could redirect the read or the open; opening refuses a file that is a symlink at the moment of opening, which narrows but does not close that window.
 - Relative links resolve against the chat's current folder. If the chat's repository changes, links in older replies resolve against the new one.
-- An HTML page previews as a static page, by choice: its own styles apply, but its scripts don't run and it loads nothing from the web or from files beside it, so a page built on a CDN library shows without it. Open in › Default app shows it in full.
+- An HTML page previews with its scripts and the files beside it in the chat's folders, but nothing from the web, by choice: a page built on a CDN library or web fonts shows without them. Its scripts can read the chat's other previewable files, with nowhere to send them, and one that never stops can make the window unresponsive. Open in › Default app shows it in full.
 - Previews have no limits beyond the 25 MB file size: an extremely large markdown document, a very wide CSV, an image with enormous pixel dimensions or a PDF with thousands of pages can make the preview slow. Use Open in instead.
 
 ## Computer use

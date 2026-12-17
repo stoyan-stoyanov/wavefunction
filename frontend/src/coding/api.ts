@@ -1,5 +1,5 @@
 import { fetchBlobUrl } from "@/lib/api";
-import { request, requestResponse } from "@/lib/transport";
+import { backendAddress, request, requestResponse } from "@/lib/transport";
 import type { ModelSpec, ProjectFile, Run, RunEvent, Schemas } from "@/lib/types";
 
 export type CodingProject = Schemas["Project"];
@@ -197,6 +197,11 @@ export const codingApi = {
       `${threadUrl(id)}/preview/content?path=${encodeURIComponent(path)}`,
       (response) => response.text(),
       { signal },
+    ),
+  /** The address an HTML page is framed at, with the files beside it. */
+  previewPage: async (id: string, path: string) =>
+    backendAddress(
+      (await request<Schemas["PreviewPage"]>(`${threadUrl(id)}/preview/page`, json("POST", { path }))).url,
     ),
   openFile: (id: string, path: string, target: "finder" | "app") =>
     request<void>(`${threadUrl(id)}/preview/open`, json("POST", { path, target })),

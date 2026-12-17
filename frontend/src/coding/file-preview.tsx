@@ -30,6 +30,7 @@ function Body({ threadId, preview }: { threadId: string; preview: Preview }) {
   const [text, setText] = useState<string | null>(null);
   const [failed, setFailed] = useState("");
   const binary = preview.kind === "image" || preview.kind === "video";
+  const page = /\.html?$/i.test(preview.name);
   const pdf = useCallback(
     (signal: AbortSignal) => codingApi.filePreviewBytes(threadId, preview.path, signal),
     [threadId, preview.path],
@@ -44,6 +45,15 @@ function Body({ threadId, preview }: { threadId: string; preview: Preview }) {
   useEffect(() => {
     if (!preview.previewable || preview.kind === "other" || preview.kind === "pdf") return;
     let cancelled = false;
+    if (page) {
+      codingApi
+        .previewPage(threadId, preview.path)
+        .then((address) => !cancelled && setUrl(address))
+        .catch((error) => !cancelled && setFailed(errorText(error)));
+      return () => {
+        cancelled = true;
+      };
+    }
     let created: string | null = null;
     // Closing the pane stops the download, not only its result.
     const download = new AbortController();
@@ -67,7 +77,7 @@ function Body({ threadId, preview }: { threadId: string; preview: Preview }) {
       cancelled = true;
       if (created) URL.revokeObjectURL(created);
     };
-  }, [threadId, preview, binary]);
+  }, [threadId, preview, binary, page]);
   if (!preview.previewable || preview.kind === "other" || failed) {
     return (
       <p className="file-preview-empty">
@@ -85,7 +95,7 @@ function Body({ threadId, preview }: { threadId: string; preview: Preview }) {
         <PdfViewer load={pdf} name={preview.name} />
       </Suspense>
     );
-  if (binary ? !url : text === null) return loading;
+  if (binary || page ? !url : text === null) return loading;
   if (preview.kind === "image")
     return (
       <div className="file-preview-image">
@@ -127,11 +137,11 @@ function Body({ threadId, preview }: { threadId: string; preview: Preview }) {
       </div>
     );
   }
-  if (/\.html?$/i.test(preview.name)) {
-    // A page, drawn as one. Sandboxed, it runs no scripts or forms and can't reach the app; in the
-    // app it also inherits the window's content policy, so it loads nothing from the web.
-    // Open in › Default app shows it in full.
-    return <iframe className="file-preview-html" title={preview.name} sandbox="" srcDoc={text!} />;
+  if (page) {
+    // A page, drawn as one with its scripts, at an address of its own where it reads the files
+    // beside it. Sandboxed, it can't reach the app; the engine's policy for it (`PAGE_POLICY`)
+    // keeps out the web. Open in › Default app shows it in full.
+    return <iframe className="file-preview-html" title={preview.name} sandbox="allow-scripts" src={url!} />;
   }
   if (/\.(md|markdown)$/i.test(preview.name)) {
     // Links inside the file are relative to it, not to the chat, so they open nothing here.

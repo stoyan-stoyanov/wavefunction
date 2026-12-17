@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { reportSeenRuns } from "@/lib/notifications";
 import type { CodingSnapshot } from "./api";
 import { startingFromSaved, useCoding } from "./store";
 
@@ -71,6 +72,19 @@ export function useThreadActivity(workspace: CodingSnapshot | null, viewing: str
       /* Session still works. */
     }
   }, [reads]);
+  // The engine lists the chats with unseen work in the menu bar, from what this window has seen.
+  const agent = workspace?.agent_id;
+  useEffect(() => {
+    if (!agent) return;
+    const prefix = `${agent}:`;
+    reportSeenRuns(
+      Object.fromEntries(
+        Object.entries(reads)
+          .filter(([key]) => key.startsWith(prefix))
+          .map(([key, run]) => [key.slice(prefix.length), run]),
+      ),
+    );
+  }, [agent, reads]);
   return new Set(
     (workspace?.threads ?? [])
       .filter((thread) => {

@@ -23,7 +23,7 @@ const INTERFACE_ALLOWED = "frontend/src/lib/platform.ts";
 const INTERFACE_CHECK = /\bnavigator\.(userAgent|platform|userAgentData)\b|@tauri-apps\/plugin-os/;
 const INTERFACE_WORDS = /\bthis Mac\b|\byour Mac\b|\bFinder\b|⌘/;
 // The shell's modules that exist to hold one feature's per-platform code, and lib.rs's ceiling.
-const SHELL_MODULES = new Set(["notifications.rs", "quit.rs", "window_controls.rs"].map((name) => `src-tauri/src/${name}`));
+const SHELL_MODULES = new Set(["notifications.rs", "quit.rs", "tray.rs", "window_controls.rs"].map((name) => `src-tauri/src/${name}`));
 const SHELL_LIB = "src-tauri/src/lib.rs";
 const SHELL_LIB_MOST = 10;
 

@@ -1,7 +1,8 @@
-//! Notifications for a chat's task that finished or needs the user while the chat is not on
-//! screen: macOS's notification center, or the desktop's notification service on Linux. The
-//! backend decides what is due and holds this one request open until something is; this shows
-//! the result, except for the chat in view when the window has focus. A click opens that chat.
+//! Notifications for a chat's task that finished or needs the user, or a new Sensor finding, while
+//! the chat is not on screen: macOS's notification center, or the desktop's notification service on
+//! Linux. The backend decides what is due and holds this one request open until something is; this
+//! shows the result, except for the chat in view when the window has focus. A click opens that
+//! chat. Each answer also brings the menu bar icon's state (`tray.rs`).
 
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -230,14 +231,19 @@ static AVAILABLE: OnceLock<bool> = OnceLock::new();
 /// A click on a notification: bring the window forward and open its chat.
 fn clicked(id: &str) {
     if let Some(app) = APP.get() {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.unminimize();
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
-        if id != TEST {
-            let _ = app.emit("notification-open", id);
-        }
+        open(app, (id != TEST).then_some(id));
+    }
+}
+
+/// Bring the window forward, on a chat when there is one.
+pub(crate) fn open(app: &tauri::AppHandle, thread: Option<&str>) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    if let Some(thread) = thread {
+        let _ = app.emit("notification-open", thread);
     }
 }
 
@@ -286,6 +292,7 @@ struct Pending {
     cursor: String,
     sound: bool,
     items: Vec<Notice>,
+    tray: Option<crate::tray::State>,
 }
 #[derive(Deserialize)]
 struct Notice {
@@ -299,11 +306,10 @@ const WAIT_SECONDS: u64 = 25;
 
 pub fn start(app: &tauri::AppHandle, base_url: String, token: String) {
     let _ = APP.set(app.clone());
+    // Without notifications (a macOS build run outside its app bundle), the poll still keeps the
+    // menu bar icon.
     let available = native::init();
     let _ = AVAILABLE.set(available);
-    if !available {
-        return;
-    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let Some(client) = crate::engine_client() else {
@@ -328,6 +334,10 @@ pub fn start(app: &tauri::AppHandle, base_url: String, token: String) {
                 continue;
             };
             cursor = Some(pending.cursor);
+            crate::tray::show(&app, pending.tray);
+            if !available {
+                continue;
+            }
             // The chat in view now: the window may have changed while the request waited.
             let visible = in_view(&app);
             let items: Vec<Notice> = pending

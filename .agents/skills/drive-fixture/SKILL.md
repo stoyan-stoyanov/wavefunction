@@ -38,7 +38,7 @@ Send these as chat messages. Anything else gets a one-line "Synthetic reply".
 | `fixture: transcript` | A long reply with headings, lists and code, to check scrolling. |
 | `fixture: table` | A wide Markdown table. |
 | `fixture: commands` | Shell, console and Python code blocks, to check running a command in the chat's terminal. |
-| `fixture: files` | Links to generated files (PDF, CSV, Markdown, an HTML page whose script must not run), to check previews. |
+| `fixture: files` | Links to generated files (PDF, CSV, Markdown, an HTML page its script draws with a picture beside it, and one from the web it must not load), to check previews. |
 | `fixture: media` | A chart image, a video, web links and a localhost link, to check rich previews. Web cards need the internet. |
 | `fixture: image` | Two images from a synthetic image model, then one edited, saved in `generated-images/` and shown in the transcript. The reply links the edited one, which isn't shown again. |
 | `/thorough-bug-review` | A slash skill captured and read. |
@@ -49,3 +49,4 @@ Send these as chat messages. Anything else gets a one-line "Synthetic reply".
 - **Themes.** Check both themes when you change styling.
 - **Isolation.** Each chat is independent: use a new chat per scenario so earlier messages don't change what the scripted model does.
 - **Not covered.** Native-only behavior (the quit dialog, notifications, Keychain) needs the desktop app, not the fixture.
+- **Framed pages.** The browser pane blocks what a sandboxed frame loads (`ERR_BLOCKED_BY_CLIENT`), so an HTML preview shows blank there. Check one in headless Chrome with a throwaway `--user-data-dir` instead.
